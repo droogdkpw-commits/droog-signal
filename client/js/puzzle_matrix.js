@@ -181,8 +181,8 @@ export class PuzzleMatrix {
     const overdrive = mode === 'overdrive';
     this.types.forEach((t) => {
       t.mainMesh.visible = !wire;
-      t.glass.opacity = xray ? 0.26 : (overdrive ? 0.9 : 0.72);
-      t.glass.emissiveIntensity = overdrive ? 1.5 : (xray ? 0.9 : 0.55);
+      t.glass.opacity = xray ? 0.26 : (overdrive ? 0.82 : 0.72);
+      t.glass.emissiveIntensity = overdrive ? 1.05 : (xray ? 0.9 : 0.55);
       t.glass.wireframe = false;
       t.outlineMat.opacity = wire ? 0.95 : (xray ? 0.75 : 0.5);
       t.outlineMat.color.set(overdrive ? 0xffffff : (xray ? 0x7b5cff : 0x00e5ff));
