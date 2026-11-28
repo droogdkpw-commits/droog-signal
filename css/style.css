@@ -100,8 +100,9 @@ body {
 }
 .hero__kicker::before { content:""; width:8px; height:8px; background:var(--accent); box-shadow:0 0 12px var(--glow); border-radius:50%; }
 .hero__title {
-  font-family:var(--font-display); font-weight:800; line-height:1.02;
-  font-size:clamp(30px,6vw,76px); letter-spacing:-.02em;
+  font-family:var(--font-display); font-weight:800; line-height:1.06;
+  font-size:clamp(1.6rem, 2.5vw, 2.3rem); letter-spacing:-.01em;
+  overflow-wrap:break-word; word-break:break-word;
 }
 .hero__title .line { display:block; }
 .hero__title em { font-style:normal; color:var(--accent2); text-shadow:0 0 30px color-mix(in srgb, var(--accent2) 60%, transparent); }
@@ -259,8 +260,8 @@ body.is-bullet .scanline { opacity:.75; }
 
 /* ---------- СТЕКЛЯННАЯ ПОДЛОЖКА ПОД КОНТЕНТ ---------- */
 .glass-card {
-  position:relative; pointer-events:auto; max-width:660px;
-  padding:26px 30px 28px; border-radius:16px;
+  position:relative; pointer-events:auto; max-width:480px;
+  padding:24px 26px 26px; border-radius:16px;
   background:color-mix(in srgb, var(--bg2) 52%, transparent);
   border:1px solid color-mix(in srgb, var(--accent) 32%, transparent);
   backdrop-filter:blur(14px) saturate(125%);
@@ -271,8 +272,8 @@ body.is-bullet .scanline { opacity:.75; }
   content:""; position:absolute; width:20px; height:20px; border:2px solid var(--accent);
   filter:drop-shadow(0 0 6px var(--glow));
 }
-.glass-card::before { top:-2px; left:-2px; border-right:none; border-bottom:none; }
-.glass-card::after  { bottom:-2px; right:-2px; border-left:none; border-top:none; }
+.glass-card::before { top:0; left:0; border-right:none; border-bottom:none; }
+.glass-card::after  { bottom:0; right:0; border-left:none; border-top:none; }
 .glass-card .hero__kicker { margin-bottom:18px; }
 .glass-card .hero__sub { margin-top:16px; }
 .glass-card .hero__actions { margin-top:22px; }
@@ -339,4 +340,39 @@ body.is-blackhole .cursor i { background:var(--accent2); box-shadow:0 0 18px var
   .showcase { justify-content:center !important; text-align:center; padding:0 20px; }
   .showcase__card { padding:26px 22px; }
   .showcase__num { opacity:.3; }
+}
+
+/* ---------- 3D-ПЛАШКИ (Sci-Fi метки со скошенными углами и выноской) ---------- */
+.plaque-layer { position:fixed; inset:0; z-index:14; pointer-events:none; overflow:hidden; }
+.plaque-item { position:absolute; left:0; top:0; width:0; height:0; will-change:transform, opacity; transition:opacity .25s ease; }
+.plaque-line {
+  position:absolute; left:0; top:0; height:1px; width:60px;
+  transform-origin:0 0; opacity:.5; pointer-events:none;
+}
+.plaque-dot {
+  position:absolute; width:5px; height:5px; border-radius:50%;
+  margin:-2.5px 0 0 -2.5px;
+}
+.plaque {
+  position:absolute; left:0; top:0; white-space:nowrap;
+  font-family:var(--font-mono); font-size:10px; letter-spacing:.14em; line-height:1;
+  padding:7px 11px 7px 12px;
+  background:rgba(5,10,20,.55);
+  border:1px solid rgba(255,255,255,.14);
+  backdrop-filter:blur(8px);
+  -webkit-backdrop-filter:blur(8px);
+  clip-path:polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  text-shadow:0 0 10px currentColor;
+  will-change:transform;
+}
+body.labels-off .plaque-item { display:none; }
+
+/* ---------- СКАН: голографическая окраска HUD ---------- */
+body.is-scan .hud { border-color:var(--scan, var(--accent)); box-shadow:0 0 42px color-mix(in srgb, var(--scan, var(--accent)) 35%, transparent), inset 0 0 30px color-mix(in srgb, var(--scan, var(--accent)) 6%, transparent); }
+body.is-scan .hud__dot { background:var(--scan, var(--accent)); box-shadow:0 0 12px var(--scan, var(--accent)); }
+body.is-scan .hud__state { color:var(--scan, var(--accent)); }
+.hud-btn--scan.is-active {
+  background:var(--scan, var(--accent3)); color:#03131c;
+  border-color:var(--scan, var(--accent3)); font-weight:700;
+  box-shadow:0 0 18px var(--scan, var(--accent3));
 }

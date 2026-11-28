@@ -24,6 +24,9 @@ export class UIController {
       onMode: opts.onMode,
       onThemeChange: opts.onThemeChange,
       onScan: opts.onScan,
+      onScanToggle: opts.onScanToggle,
+      onLabelsToggle: opts.onLabelsToggle,
+      onFov: opts.onFov,
     };
 
     this.pointer = { x: 0, y: 0, clientX: window.innerWidth / 2, clientY: window.innerHeight / 2 };
@@ -32,6 +35,7 @@ export class UIController {
     this.baseTimeScale = 1;
     this.theme = 'cyberpunk';
     this._bullet = false;
+    this._labelsOn = true;
     this._prevX = 0;
     this._prevY = 0;
 
@@ -85,7 +89,31 @@ export class UIController {
     on('btnAssemble', () => { this.cb.onAssemble?.(); this._pulse('btnAssemble'); });
     on('btnImpulse', () => { this.cb.onImpulse?.(); this._pulse('btnImpulse'); });
     on('btnDisassemble', () => { this.cb.onDisassemble?.(); this._pulse('btnDisassemble'); });
-    on('btnScan', () => { this.cb.onScan?.(); this._pulse('btnScan'); });
+    on('btnScan', () => {
+      const res = this.cb.onScanToggle?.();
+      this.setScan(!!(res && res.active), res ? res.color : null);
+      this._pulse('btnScan');
+    });
+    on('btnLabels', () => {
+      const next = !this._labelsOn;
+      this._labelsOn = next;
+      document.body.classList.toggle('labels-off', !next);
+      const b = document.getElementById('btnLabels');
+      if (b) b.textContent = next ? 'МЕТКИ: ВКЛ' : 'МЕТКИ: ВЫКЛ';
+      this.cb.onLabelsToggle?.(next);
+    });
+
+    // FOV-ползунок
+    const fov = document.getElementById('fovSlider');
+    const fovVal = document.getElementById('fovVal');
+    if (fov) {
+      const applyFov = () => {
+        const v = parseFloat(fov.value);
+        if (fovVal) fovVal.textContent = `${v}°`;
+        this.cb.onFov?.(v);
+      };
+      fov.addEventListener('input', applyFov);
+    }
   }
 
   _pulse(id) {
@@ -183,6 +211,25 @@ export class UIController {
     document.body.classList.toggle('is-blackhole', active);
     const st = document.getElementById('hudState');
     if (st) st.textContent = active ? 'GRAVITY // COLLAPSE' : 'REALTIME // 1.00x';
+  }
+
+  /** Индикатор голографического сканера (СКАН: ВКЛ / ВЫКЛ + цвет). */
+  setScan(active, colorHex) {
+    const btn = document.getElementById('btnScan');
+    if (btn) {
+      btn.classList.toggle('is-active', !!active);
+      btn.textContent = active ? 'СКАН: ВКЛ' : 'СКАН: ВЫКЛ';
+    }
+    if (active && colorHex) {
+      document.body.classList.add('is-scan');
+      document.documentElement.style.setProperty('--scan', colorHex);
+      const st = document.getElementById('hudState');
+      if (st) st.textContent = `СКАН: ВКЛ // ${String(colorHex).toUpperCase()}`;
+    } else {
+      document.body.classList.remove('is-scan');
+      const st = document.getElementById('hudState');
+      if (st) st.textContent = 'REALTIME // 1.00x';
+    }
   }
 
   setIdleBeats() { /* зарезервировано под будущие индикаторы */ }

@@ -53,36 +53,8 @@ const RING_DEFS = [
 
 const DRONE_COUNT = 44;
 
-/* ---------- Текстовый спрайт для holographic labels ---------- */
-function makeLabelSprite(title, sub, color) {
-  const w = 512, h = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = w; canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  ctx.clearRect(0, 0, w, h);
-  ctx.font = '700 30px "JetBrains Mono", Consolas, monospace';
-  ctx.fillStyle = color;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(title, 14, 44);
-  ctx.font = '400 19px "JetBrains Mono", Consolas, monospace';
-  ctx.fillStyle = 'rgba(255,255,255,0.72)';
-  ctx.fillText(sub, 14, 86);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(0, 14); ctx.lineTo(320, 14);
-  ctx.stroke();
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.minFilter = THREE.LinearFilter;
-  const mat = new THREE.SpriteMaterial({
-    map: tex, transparent: true, opacity: 0, depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const sp = new THREE.Sprite(mat);
-  sp.scale.set(3.4, 0.85, 1);
-  return sp;
-}
+/* ---------- Цикл цветов голографического сканера ---------- */
+const SCAN_COLORS = ['#ff7b00', '#00ff88', '#d900ff', '#00e5ff', '#ff0044', '#ffd000'];
 
 export function initScene() {
   /* ---------- РЕНДЕРЕР ---------- */
@@ -365,22 +337,7 @@ export function initScene() {
     new THREE.Vector3(0, 0, -2),
   ]);
 
-  /* ---------- ЭКСПЛОЗИЯ / МЕТКИ ---------- */
-  const labelGroup = new THREE.Group();
-  scene.add(labelGroup);
-  const labels = [
-    { sp: makeLabelSprite('CORE // PLASMA', 'reactor · shader · GLSL', '#39ff88'), pos: [-3.6, 1.9, 0.6] },
-    { sp: makeLabelSprite('GYRO RING 01', 'titanium · gyroscope', '#00e5ff'), pos: [3.3, 1.6, 1.1] },
-    { sp: makeLabelSprite('DRONE SWARM', '44 units · laser arcs', '#ff2ec4'), pos: [3.6, -1.5, 0.8] },
-    { sp: makeLabelSprite('PUZZLE MATRIX', '300 shards · bullet-time', '#ffb300'), pos: [-3.4, -1.7, 1.0] },
-    { sp: makeLabelSprite('SINGULARITY', 'mass · gravity · signal', '#7b5cff'), pos: [0, 2.9, -0.8] },
-  ];
-  labels.forEach((l) => {
-    l.sp.position.set(l.pos[0], l.pos[1], l.pos[2]);
-    labelGroup.add(l.sp);
-  });
-
-  /* ---------- УДАРНЫЕ ВОЛНЫ / ВСПЫШКИ ---------- */
+  /* ---------- ЭКСПЛОЗИЯ / УДАРНЫЕ ВОЛНЫ / ВСПЫШКИ ---------- */
   const shockGroup = new THREE.Group();
   scene.add(shockGroup);
   const shockwaves = [];
@@ -429,22 +386,31 @@ export function initScene() {
     shake: 0,
     flash: 0,
     time: 0,
+    slowTime: 0,
     mode: 'solid',
     theme: THEMES.cyberpunk,
     coreIntensity: 1,
     audioBass: 0,
     ringPulse: 0,
+    ringBoost: 0,
     hover: 0,
     modeFactor: 1,
     warp: 0,
     scroll: 0,
     scrollTarget: 0,
     blackHolePull: 0,
+    scanActive: false,
+    scanAmount: 0,
+    scanColor: new THREE.Color('#00ff88'),
+    scanIndex: 0,
+    scanTs: 1,
+    baseFov: 55,
   };
   const BASE_FOV = 55;
   const arcTime = { value: 0 };
   const _lookTarget = new THREE.Vector3();
   const _cursorWorld = new THREE.Vector3();
+  const bloomProxy = { s: 0.5, r: 0.42 };
 
   /* ---------- API ---------- */
   const api = {
@@ -514,10 +480,17 @@ export function initScene() {
 
       background.setOpacity(wire ? 1.0 : (xray ? 0.75 : 1.0));
 
-      // Блум: overdrive — максимум
-      if (post.setBloomStrength) {
-        post.setBloomStrength(overdrive ? 1.05 : (xray ? 0.6 : 0.5));
-        post.setBloomRadius(overdrive ? 0.55 : 0.42);
+      // Блум: overdrive — максимум; плавный переход power3.inOut
+      const targetStrength = overdrive ? 1.05 : (xray ? 0.6 : 0.5);
+      const targetRadius = overdrive ? 0.55 : 0.42;
+      const gsapLib = window.gsap;
+      if (gsapLib && post.setBloomStrength) {
+        gsapLib.killTweensOf(bloomProxy);
+        gsapLib.to(bloomProxy, { s: targetStrength, duration: 0.7, ease: 'power3.inOut', overwrite: true, onUpdate: () => post.setBloomStrength(bloomProxy.s) });
+        gsapLib.to(bloomProxy, { r: targetRadius, duration: 0.7, ease: 'power3.inOut', overwrite: true, onUpdate: () => post.setBloomRadius(bloomProxy.r) });
+      } else {
+        if (post.setBloomStrength) post.setBloomStrength(targetStrength);
+        if (post.setBloomRadius) post.setBloomRadius(targetRadius);
       }
       state.overdrive = overdrive;
       renderer.toneMappingExposure = (state.theme.exposure || 0.95) * (overdrive ? 0.88 : 1);
@@ -549,6 +522,7 @@ export function initScene() {
     /* --- FOV --- */
     setFov(f) {
       camera.fov = f;
+      state.baseFov = f;
       camera.updateProjectionMatrix();
     },
 
@@ -588,12 +562,12 @@ export function initScene() {
           const tl = gsapLib.timeline();
           tl.to(camera, { fov: 118, duration: 0.34, ease: 'power2.in', onUpdate: () => camera.updateProjectionMatrix() })
             .add(swap, 0.28)
-            .to(camera, { fov: BASE_FOV, duration: 0.52, ease: 'power3.out', onUpdate: () => camera.updateProjectionMatrix(), onComplete: done }, 0.34);
+            .to(camera, { fov: state.baseFov, duration: 0.52, ease: 'power3.out', onUpdate: () => camera.updateProjectionMatrix(), onComplete: done }, 0.34);
         } catch (e) {
-          this.setFov(118); swap(); setTimeout(() => { this.setFov(BASE_FOV); done(); }, 340);
+          this.setFov(118); swap(); setTimeout(() => { this.setFov(state.baseFov); done(); }, 340);
         }
       } else {
-        this.setFov(118); swap(); setTimeout(() => { this.setFov(BASE_FOV); done(); }, 340);
+        this.setFov(118); swap(); setTimeout(() => { this.setFov(state.baseFov); done(); }, 340);
       }
     },
 
@@ -614,10 +588,72 @@ export function initScene() {
       if (post.setLens) post.setLens(0);
     },
 
-    /* --- лазерный скан пространства --- */
+    /* --- лазерный скан пространства (одна волна) --- */
     triggerScan() {
       scan.trigger(new THREE.Vector3(0, 0, 0), state.theme.accent3 || '#00e5ff');
       state.ringPulse = Math.max(state.ringPulse, 0.4);
+    },
+
+    /* --- ГОЛОГРАФИЧЕСКИЙ СКАН: переключаемый слоумо-режим --- */
+    toggleScan() {
+      const gsapLib = window.gsap;
+      if (state.scanActive) {
+        state.scanActive = false;
+        if (gsapLib) {
+          gsapLib.killTweensOf(state);
+          gsapLib.to(state, { scanAmount: 0, duration: 0.7, ease: 'power3.inOut', overwrite: true });
+        } else {
+          state.scanAmount = 0;
+        }
+        return { active: false, color: null };
+      }
+      state.scanActive = true;
+      const hex = SCAN_COLORS[state.scanIndex % SCAN_COLORS.length];
+      state.scanIndex += 1;
+      state.scanColor.set(hex);
+      if (gsapLib) {
+        gsapLib.killTweensOf(state);
+        gsapLib.to(state, { scanAmount: 1, duration: 0.6, ease: 'power3.inOut', overwrite: true });
+      } else {
+        state.scanAmount = 1;
+      }
+      scan.trigger(new THREE.Vector3(0, 0, 0), hex);
+      state.ringPulse = Math.max(state.ringPulse, 0.6);
+      state.lastScanWave = state.time - 2.4;
+      return { active: true, color: hex };
+    },
+
+    /* --- РАЗОБРАТЬ: мощный радиальный взрыв + упругое раскрытие ядра --- */
+    explodeAll() {
+      const wave = shockwaves.find((w) => !w.mesh.visible) || shockwaves[0];
+      wave.mesh.position.set(0, 0, 0);
+      wave.mesh.visible = true;
+      wave.life = 0;
+      wave.max = 1.7;
+      wave.mesh.material.color.set('#ffffff');
+      wave.mesh.material.opacity = 0.95;
+      state.shake = 1.3;
+      state.flash = 1.0;
+      state.ringPulse = 1.2;
+      // взрыв пазла: все 300 осколков радиально вглубь пространства
+      puzzle.disassemble();
+      // кольца и дроны: максимальный радиус с упругой инерцией (GSAP elastic/back)
+      const gsapLib = window.gsap;
+      const boost = { v: 0 };
+      if (gsapLib) {
+        gsapLib.killTweensOf(boost);
+        gsapLib.to(boost, {
+          v: 1, duration: 0.65, ease: 'elastic.out(1, 0.45)',
+          onUpdate: () => { state.ringBoost = boost.v; },
+        });
+        gsapLib.to(boost, {
+          v: 0, duration: 1.5, delay: 0.8, ease: 'back.out(1.6)',
+          onUpdate: () => { state.ringBoost = boost.v; },
+        });
+      } else {
+        state.ringBoost = 1;
+        setTimeout(() => { state.ringBoost = 0; }, 700);
+      }
     },
 
     setScroll(p) {
@@ -636,7 +672,12 @@ export function initScene() {
     /* --- обновление --- */
     update(dt, pointer, time, timeScale = 1) {
       state.time = time;
-      const t = time;
+
+      // Сканер: кинематографическое слоумо (мир замедляется в ~12 раз)
+      state.scanTs += ((state.scanActive ? 0.08 : 1) - state.scanTs) * Math.min(1, dt * 3);
+      const sd = dt * state.scanTs;
+      state.slowTime += sd;
+      const t = state.slowTime; // «мировое» время — замедляется при скане
 
       // Плавное сглаживание скролла
       state.scroll += (state.scrollTarget - state.scroll) * Math.min(1, dt * 4);
@@ -646,8 +687,8 @@ export function initScene() {
       if (blackHole.active) blackHole.position.copy(_cursorWorld);
 
       // GPU-эффекты
-      vortex.update(t, _cursorWorld, state.blackHolePull, state.warp);
-      blackHole.update(t, camera, dt, state.blackHolePull);
+      vortex.update(t, _cursorWorld, state.blackHolePull, state.warp, state.scanColor, state.scanAmount);
+      blackHole.update(t, camera, sd, state.blackHolePull);
       scan.update(t, dt);
       puzzle.setBlackHole(_cursorWorld, state.blackHolePull);
       background.setWarp(state.warp);
@@ -672,7 +713,7 @@ export function initScene() {
 
       // Затухание импульса колец после ударной волны
       state.ringPulse *= Math.max(0, 1 - dt * 1.8);
-      const ringEx = ex + state.ringPulse * 0.9;
+      const ringEx = ex + state.ringPulse * 0.9 + state.ringBoost;
 
       // Пульсация ядра: бас аудио + «дыхание» + наведение
       const bass = state.audioBass;
@@ -680,7 +721,7 @@ export function initScene() {
       state.coreIntensity = pulse;
       plasmaMat.update(t, pulse * (state.modeFactor || 1));
       plasmaMat.setHover(state.hover);
-      core.scale.setScalar((1.0 + ex * 0.15 + Math.sin(t * 2.2) * 0.025) * (1 + state.hover * 0.06));
+      core.scale.setScalar((1.0 + ex * 0.15 + state.ringBoost * 0.14 + Math.sin(t * 2.2) * 0.025) * (1 + state.hover * 0.06));
       innerGlow.scale.setScalar(0.42 + Math.sin(t * 3.1) * 0.1 + bass * 0.25);
       coreLight.intensity = 14 + Math.sin(t * 3.0) * 5 + bass * 26;
       coreWire.scale.setScalar(1.03 + ex * 0.2);
@@ -693,19 +734,19 @@ export function initScene() {
         p.mesh.rotation.set(-petalOpen * 1.0, Math.PI / 2 - p.a, p.a * 0.35);
       });
 
-      // Реакция артефакта на курсор
-      artifact.rotation.y += (pointer.x * 0.75 - artifact.rotation.y) * Math.min(1, dt * 3.2);
-      artifact.rotation.x += (pointer.y * 0.4 - artifact.rotation.x) * Math.min(1, dt * 3.2);
+      // Реакция артефакта на курсор (пружинное демпфирование)
+      artifact.rotation.y += (pointer.x * 0.75 - artifact.rotation.y) * (1 - Math.exp(-dt * 3.4));
+      artifact.rotation.x += (pointer.y * 0.4 - artifact.rotation.x) * (1 - Math.exp(-dt * 3.4));
 
       // Кольца: независимое вращение в разных плоскостях
       const speedK = (state.overdrive ? 2.6 : 1.0) * (1 + state.hover * 0.9);
       rings.forEach((r, i) => {
         const spin = r.spin * speedK;
-        if (r.axis === 'x') r.group.rotation.x += dt * spin;
-        else if (r.axis === 'y') r.group.rotation.y += dt * spin;
-        else r.group.rotation.z += dt * spin;
+        if (r.axis === 'x') r.group.rotation.x += sd * spin;
+        else if (r.axis === 'y') r.group.rotation.y += sd * spin;
+        else r.group.rotation.z += sd * spin;
         // «Дыхание» наклона
-        r.group.rotation.z += Math.sin(t * 0.6 + i) * dt * 0.05;
+        r.group.rotation.z += Math.sin(t * 0.6 + i) * sd * 0.05;
 
         // Exploded view: раздвигаем кольца вдоль их осей
         r.group.position.copy(r.dir).multiplyScalar(ringEx * (0.9 + i * 0.55));
@@ -715,8 +756,8 @@ export function initScene() {
       const orbitK = state.overdrive ? 1.9 : 1.0;
       for (let i = 0; i < DRONE_COUNT; i++) {
         const d = drones[i];
-        d.ang += dt * d.speed * orbitK;
-        const rad = d.radius * (1 + ex * 0.9);
+        d.ang += sd * d.speed * orbitK;
+        const rad = d.radius * (1 + ex * 0.9 + state.ringBoost * 1.6);
         const cosT = Math.cos(d.tilt), sinT = Math.sin(d.tilt);
         const x = Math.cos(d.ang) * rad;
         const zz = Math.sin(d.ang) * rad;
@@ -731,14 +772,14 @@ export function initScene() {
           const bz = blackHole.position.z - d.pos.z;
           const bd2 = bx * bx + by * by + bz * bz;
           const bf = 1 / (1 + bd2 * 0.3);
-          const bk = state.blackHolePull * bf * Math.min(1, dt * 8);
-          d.pos.x += bx * bk * 6 - bz * bf * state.blackHolePull * Math.min(1, dt * 8) * 3;
-          d.pos.z += bz * bk * 6 + bx * bf * state.blackHolePull * Math.min(1, dt * 8) * 3;
+          const bk = state.blackHolePull * bf * Math.min(1, sd * 8);
+          d.pos.x += bx * bk * 6 - bz * bf * state.blackHolePull * Math.min(1, sd * 8) * 3;
+          d.pos.z += bz * bk * 6 + bx * bf * state.blackHolePull * Math.min(1, sd * 8) * 3;
           d.pos.y += by * bk * 6;
         }
 
-        d.spinX += dt * d.spinSpeed * orbitK;
-        d.spinY += dt * d.spinSpeed * 0.7 * orbitK;
+        d.spinX += sd * d.spinSpeed * orbitK;
+        d.spinY += sd * d.spinSpeed * 0.7 * orbitK;
         droneDummy.position.copy(d.pos);
         droneDummy.rotation.set(d.spinX, d.spinY, 0);
         droneDummy.scale.setScalar(1);
@@ -754,9 +795,9 @@ export function initScene() {
       arcGeo.attributes.position.needsUpdate = true;
       arcMat.uniforms.uTime.value = t;
 
-      // Пазл
-      puzzle.timeScale = timeScale;
-      puzzle.update(dt, t, pointer);
+      // Пазл (слоумо сканера умножается на bullet-time)
+      puzzle.timeScale = timeScale * state.scanTs;
+      puzzle.update(sd, t, pointer);
 
       // Ударные волны
       for (let i = 0; i < shockwaves.length; i++) {
@@ -782,11 +823,7 @@ export function initScene() {
         flashSprite.material.opacity = 0;
       }
 
-      // Голографические метки в exploded view
-      const labelOpacity = Math.max(0, Math.min(1, (ex - 0.15) / 0.5));
-      labels.forEach((l) => { l.sp.material.opacity = labelOpacity * 0.9; l.sp.visible = labelOpacity > 0.01; });
-
-      // Камера: параллакс + скролл-сплайн + тряска
+      // Камера: параллакс + скролл-сплайн + тряска (пружинное демпфирование)
       state.shake *= Math.max(0, 1 - dt * 3.0);
       const shake = state.shake;
       const sp = state.scroll;
@@ -805,13 +842,13 @@ export function initScene() {
         camZ = idleZ * (1 - sp) + p.z * sp;
         _lookTarget.set(lp.x, lp.y, lp.z);
       }
-      camera.position.x += (camX - camera.position.x) * Math.min(1, dt * 5);
-      camera.position.y += (camY - camera.position.y) * Math.min(1, dt * 5);
-      camera.position.z += (camZ - camera.position.z) * Math.min(1, dt * 3);
+      camera.position.x += (camX - camera.position.x) * (1 - Math.exp(-dt * 5.5));
+      camera.position.y += (camY - camera.position.y) * (1 - Math.exp(-dt * 5.5));
+      camera.position.z += (camZ - camera.position.z) * (1 - Math.exp(-dt * 3.2));
       camera.lookAt(_lookTarget);
 
       // Фон
-      background.update(dt, t, pointer, { x: pointer.x * 8, z: pointer.y * 8 });
+      background.update(sd, t, pointer, { x: pointer.x * 8, z: pointer.y * 8 });
 
       // OVERDRIVE: радужная смена спектра ядра
       if (state.overdrive) {
@@ -822,6 +859,44 @@ export function initScene() {
         plasmaMat.uniforms.uColorB.value.copy(tmpColor);
         tmpColor.setHSL((hue + 0.66) % 1, 1.0, 0.55);
         plasmaMat.uniforms.uColorC.value.copy(tmpColor);
+      }
+
+      // ГОЛОГРАФИЧЕСКАЯ ОКРАСКА СКАНЕРА: ядро, свет, частицы, пост, пазл
+      const scAmt = state.scanAmount;
+      if (scAmt > 0.004) {
+        const sc = state.scanColor;
+        const th = state.theme;
+        const bases = [th.accent3, th.accent2, th.accent, th.gold];
+        const names = ['uColorA', 'uColorB', 'uColorC', 'uColorD'];
+        names.forEach((n, i) => {
+          tmpColor.set(bases[i]).lerp(sc, scAmt * 0.85);
+          plasmaMat.uniforms[n].value.copy(tmpColor);
+        });
+        tmpColor.set(th.accent3).lerp(sc, scAmt);
+        arcMat.uniforms.uColor.value.copy(tmpColor);
+        tmpColor.set(th.accent).lerp(sc, scAmt);
+        coreLight.color.copy(tmpColor);
+        tmpColor.set(th.accent3).lerp(sc, scAmt);
+        wireMat.color.copy(tmpColor);
+        petalMat.emissive.copy(tmpColor);
+        tmpColor.set('#ffffff').lerp(sc, scAmt * 0.8);
+        innerGlowMat.color.copy(tmpColor);
+        tmpColor.set(th.accent).lerp(sc, scAmt * 0.6);
+        pLight1.color.copy(tmpColor);
+        tmpColor.set(th.accent2).lerp(sc, scAmt * 0.6);
+        pLight2.color.copy(tmpColor);
+        background.setScanTint(sc, scAmt * 0.8);
+        puzzle.setScanTint(sc, scAmt * 0.9);
+        post.setScanTint(scAmt, sc.r, sc.g, sc.b);
+        // периодические волны сканера
+        if (state.scanActive && state.time - (state.lastScanWave || 0) > 2.6) {
+          state.lastScanWave = state.time;
+          scan.trigger(new THREE.Vector3(0, 0, 0), '#' + sc.getHexString());
+        }
+      } else {
+        post.setScanTint(0);
+        background.setScanTint(null, 0);
+        puzzle.setScanTint(null, 0);
       }
     },
 

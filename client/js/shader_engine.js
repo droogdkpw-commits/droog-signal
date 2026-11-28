@@ -207,6 +207,8 @@ const NEBULA_VERT = /* glsl */ `
 
 const NEBULA_FRAG = /* glsl */ `
   uniform float uOpacity;
+  uniform vec3 uTint;
+  uniform float uTintAmt;
   varying vec3 vColor;
   varying float vAlpha;
   void main() {
@@ -214,7 +216,8 @@ const NEBULA_FRAG = /* glsl */ `
     float r = length(d);
     if (r > 0.5) discard;
     float a = pow(smoothstep(0.5, 0.0, r), 2.0);
-    gl_FragColor = vec4(vColor, a * vAlpha * uOpacity);
+    vec3 col = mix(vColor, vColor * uTint * 2.2, uTintAmt);
+    gl_FragColor = vec4(col, a * vAlpha * uOpacity);
   }
 `;
 
@@ -231,6 +234,8 @@ export class NebulaMaterial extends THREE.ShaderMaterial {
         uPointer: { value: new THREE.Vector2(0, 0) },
         uOpacity: { value: 0.55 },
         uWarp: { value: 0 },
+        uTint: { value: new THREE.Color('#ffffff') },
+        uTintAmt: { value: 0 },
       },
       transparent: true,
       depthWrite: false,
@@ -242,6 +247,10 @@ export class NebulaMaterial extends THREE.ShaderMaterial {
     if (pointer) this.uniforms.uPointer.value.set(pointer.x, pointer.y);
   }
   setWarp(k) { this.uniforms.uWarp.value = k; }
+  setTint(color, amt) {
+    if (color) this.uniforms.uTint.value.copy(color);
+    this.uniforms.uTintAmt.value = amt;
+  }
 }
 
 /* ============================================================
@@ -590,10 +599,13 @@ const VORTEX_VERT = /* glsl */ `
 
 const VORTEX_FRAG = /* glsl */ `
   uniform float uOpacity;
+  uniform vec3 uTint;
+  uniform float uTintAmt;
   varying vec3 vColor;
   varying float vAlpha;
   void main() {
-    gl_FragColor = vec4(vColor, vAlpha * uOpacity);
+    vec3 col = mix(vColor, vColor * uTint * 2.4, uTintAmt);
+    gl_FragColor = vec4(col, vAlpha * uOpacity);
   }
 `;
 
@@ -609,17 +621,21 @@ export class VortexParticleMaterial extends THREE.ShaderMaterial {
         uPull: { value: 0 },
         uWarp: { value: 0 },
         uOpacity: { value: 0.7 },
+        uTint: { value: new THREE.Color('#ffffff') },
+        uTintAmt: { value: 0 },
       },
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
   }
-  update(t, cursor, pull, warp) {
+  update(t, cursor, pull, warp, tint, tintAmt) {
     this.uniforms.uTime.value = t;
     if (cursor) this.uniforms.uCursor.value.copy(cursor);
     this.uniforms.uPull.value = pull || 0;
     this.uniforms.uWarp.value = warp || 0;
+    if (tint) this.uniforms.uTint.value.copy(tint);
+    this.uniforms.uTintAmt.value = tintAmt || 0;
   }
 }
 
@@ -790,6 +806,34 @@ export const GravLensShader = {
       float fall = 1.0 - smoothstep(0.0, uRadius, r);
       vec2 off = d * uStrength * fall;
       vec3 col = texture2D(tDiffuse, vUv + off).rgb;
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `,
+};
+
+export const ScanTintShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uColor: { value: new THREE.Color('#00ff88') },
+    uAmount: { value: 0.0 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform vec3 uColor;
+    uniform float uAmount;
+    varying vec2 vUv;
+    void main() {
+      vec3 col = texture2D(tDiffuse, vUv).rgb;
+      float l = dot(col, vec3(0.299, 0.587, 0.114));
+      col = mix(col, col * uColor * 1.9, uAmount * 0.72);
+      col = mix(col, uColor * l * 1.7, uAmount * 0.28);
       gl_FragColor = vec4(col, 1.0);
     }
   `,

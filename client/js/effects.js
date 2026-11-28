@@ -77,8 +77,8 @@ export class VortexField {
     this.group.add(this.lines);
   }
 
-  update(t, cursor, pull, warp) {
-    this.material.update(t, cursor, pull, warp);
+  update(t, cursor, pull, warp, tint, tintAmt) {
+    this.material.update(t, cursor, pull, warp, tint, tintAmt);
   }
 }
 

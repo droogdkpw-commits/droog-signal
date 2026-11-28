@@ -1,14 +1,16 @@
 /* ============================================================
    DROOG.SIGNAL — puzzle_matrix.js
-   Интерактивный 3D-пазл «Bullet Time»:
-     • 300 объёмных осколков (100 гексов + 100 треугольников +
-       100 кристаллов) на InstancedMesh с полупрозрачным стеклом
-       (MeshPhysicalMaterial) и неоновой обводкой (wireframe-оверлей);
-     • падение сверху с разной скоростью/вращением;
-     • замедление времени (timeScale → 0.015) при движении мыши:
-       осколки зависают, ближайшие 40 выстраиваются в мандалу-щит
-       вокруг курсора, расходятся 3D-рябь/искажения;
-     • сборка в монолитный щит вокруг ядра и импульсный взрыв.
+   Интерактивный 3D-пазл «Bullet Time» с машиной состояний:
+     • state = 'FREE' | 'ASSEMBLED' | 'EXPLODED';
+     • 300 осколков (гексы + треугольники + кристаллы) на
+       InstancedMesh: тёмное дымчатое стекло с иридесценцией
+       + неоновая обводка;
+     • «СОБРАТЬ ПАЗЛ»: пружинная стяжка в монолитный 3D-щит;
+       повторное нажатие мгновенно снимает блокировку;
+     • «РАЗОБРАТЬ»: мощный радиальный взрыв с ускорением и
+       вращением, затем плавный возврат в свободное парение;
+     • Bullet Time: мандала 50 осколков у курсора, рябь;
+     • чёрная дыра и голографическая окраска сканера.
    ============================================================ */
 
 import * as THREE from 'three';
@@ -28,7 +30,7 @@ export class PuzzleMatrix {
   constructor() {
     this.timeScale = 1;
     this.mode = 'solid';
-    this.assembled = false;
+    this.state = 'FREE'; // FREE | ASSEMBLED | EXPLODED
     this.impulseForce = 0;
     this.group = new THREE.Group();
     this.camera = null;
@@ -94,7 +96,11 @@ export class PuzzleMatrix {
       outlineMesh.frustumCulled = false;
 
       this.group.add(mainMesh, outlineMesh);
-      this.types.push({ name: d.name, glass, outlineMat, mainMesh, outlineMesh });
+      this.types.push({
+        name: d.name, glass, outlineMat, mainMesh, outlineMesh,
+        _baseOutline: new THREE.Color('#00e5ff'),
+        _baseEmissive: new THREE.Color('#00e5ff'),
+      });
 
       for (let i = 0; i < d.count; i++) {
         const scale = 0.7 + Math.random() * 0.85;
@@ -161,6 +167,7 @@ export class PuzzleMatrix {
     this._velX = 0;
     this._velY = 0;
     this._pointerPrev = { x: 0, y: 0 };
+    this._scan = null;
   }
 
   /* ---------- чёрная дыра: гравитационный коллапс ---------- */
@@ -176,10 +183,17 @@ export class PuzzleMatrix {
     const pal = [theme.accent, theme.accent2, theme.accent3, theme.gold, '#7b5cff'].filter(Boolean);
     this.palette = pal;
     this.types.forEach((t) => {
+      t._baseOutline.set(accent);
+      t._baseEmissive.set(accent3);
       t.glass.emissive.set(accent3);
       t.outlineMat.color.set(accent);
     });
     this._ripples.forEach((r) => r.mesh.material.color.set(accent));
+  }
+
+  /** Голографическая окраска сканера (0..1). */
+  setScanTint(color, amt) {
+    this._scan = { color: color ? color.clone() : null, amt: amt || 0 };
   }
 
   /* ---------- режим рендера ---------- */
@@ -194,13 +208,21 @@ export class PuzzleMatrix {
       t.glass.emissiveIntensity = overdrive ? 0.9 : (xray ? 0.4 : 0.12);
       t.glass.wireframe = false;
       t.outlineMat.opacity = wire ? 0.95 : (xray ? 0.75 : 0.5);
-      t.outlineMat.color.set(overdrive ? 0xffffff : (xray ? 0x7b5cff : 0x00e5ff));
+      const col = overdrive ? '#ffffff' : (xray ? '#7b5cff' : '#' + t._baseOutline.getHexString());
+      t.outlineMat.color.set(col);
+      t._baseOutline.set(col);
     });
   }
 
-  /* ---------- сборка в монолитный щит ---------- */
+  /* ---------- МАШИНА СОСТОЯНИЙ ---------- */
+
+  /** Сборка в монолитный щит (повторное нажатие — мгновенное снятие). */
   assemble() {
-    this.assembled = true;
+    if (this.state === 'ASSEMBLED') {
+      this.release();
+      return;
+    }
+    this.state = 'ASSEMBLED';
     this.impulseForce = 0;
     const total = this.items.length;
     const golden = Math.PI * (3 - Math.sqrt(5));
@@ -215,24 +237,48 @@ export class PuzzleMatrix {
     this._spawnRipple(new THREE.Vector3(0, 0, 0), 0x00e5ff, 1.8);
   }
 
-  /* ---------- разборка ---------- */
-  disassemble() {
-    this.assembled = false;
-    this.impulseForce = 1.2;
+  /** Снятие сборки: щит растворяется в свободное парение. */
+  release() {
+    this.state = 'FREE';
+    this.impulseForce = 0;
+    this.items.forEach((it) => {
+      it.target = null;
+      it.vel.set(
+        (Math.random() - 0.5) * 0.6,
+        -(0.5 + Math.random() * 1.3),
+        (Math.random() - 0.5) * 0.6,
+      );
+      it.spin.set(
+        (Math.random() - 0.5) * 2.4,
+        (Math.random() - 0.5) * 2.4,
+        (Math.random() - 0.5) * 2.4,
+      );
+    });
   }
 
-  /* ---------- импульсный взрыв ---------- */
+  /** РАЗОБРАТЬ: мощный радиальный взрыв из центра в глубину 3D-пространства. */
+  disassemble() {
+    this.state = 'EXPLODED';
+    this.impulseForce = 1.0;
+    this._blast();
+  }
+
+  /** Импульс (ИМПУЛЬС / сверхновая / ударная волна). */
   impulse() {
-    this.assembled = false;
-    this.impulseForce = 2.2;
+    this.state = 'EXPLODED';
+    this.impulseForce = 1.0;
+    this._blast();
+  }
+
+  _blast() {
     this.items.forEach((it) => {
       const dir = it.pos.clone();
       if (dir.lengthSq() < 1e-4) dir.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5);
       dir.normalize();
-      it.vel.copy(dir).multiplyScalar(3 + Math.random() * 5);
-      it.spin.multiplyScalar(2.8);
+      it.vel.copy(dir).multiplyScalar(4.5 + Math.random() * 6.5);
+      it.spin.multiplyScalar(3.2);
     });
-    this._spawnRipple(new THREE.Vector3(0, 0, 0), 0xff2ec4, 2.0);
+    this._spawnRipple(new THREE.Vector3(0, 0, 0), 0xff2ec4, 2.2);
   }
 
   /* ---------- вспомогательное ---------- */
@@ -275,13 +321,11 @@ export class PuzzleMatrix {
     // Позиции «мандалы» вокруг курсора
     this._armorAngle += dt * (slow ? 1.7 : 0.5);
 
-    // Находим ближайшие осколки к курсору для мандалы
-    if (slow) {
+    // Находим ближайшие осколки к курсору для мандалы (только в FREE)
+    if (slow && this.state === 'FREE') {
       const cand = [];
       for (let i = 0; i < this.items.length; i++) {
-        const it = this.items[i];
-        if (it.assembled) continue;
-        const d = it.pos.distanceToSquared(cursor);
+        const d = this.items[i].pos.distanceToSquared(cursor);
         cand.push({ i, d });
       }
       cand.sort((a, b) => a.d - b.d);
@@ -291,22 +335,49 @@ export class PuzzleMatrix {
       }
     }
 
-    let mandalaIndex = 0;
+    // Затухание взрыва → плавный возврат в свободное парение
+    if (this.state === 'EXPLODED') {
+      this.impulseForce = Math.max(0, this.impulseForce - dt * 0.5);
+      if (this.impulseForce <= 0) {
+        this.state = 'FREE';
+        this.items.forEach((it) => {
+          it.target = null;
+          it.vel.set(
+            (Math.random() - 0.5) * 0.3,
+            -(0.5 + Math.random() * 1.3),
+            0,
+          );
+        });
+      }
+    }
+
+    const springK = 1 - Math.exp(-dt * 7);
+
     for (let i = 0; i < this.items.length; i++) {
       const it = this.items[i];
 
-      // --- сборка в щит ---
-      if (this.assembled && it.target) {
-        // медленное вращение щита вокруг ядра
+      if (this.state === 'ASSEMBLED' && it.target) {
+        // --- пружинная стяжка в щит (критическое демпфирование) ---
         const ang = this._armorAngle;
         const ca = Math.cos(ang), sa = Math.sin(ang);
         const tx = it.target.x * ca + it.target.z * sa;
         const tz = -it.target.x * sa + it.target.z * ca;
-        this._v.set(tx, it.target.y, tz);
-        it.pos.lerp(this._v, Math.min(1, dt * 4.5));
+        const stiff = 26, damp = 9.5;
+        it.vel.x += ((tx - it.pos.x) * stiff - it.vel.x * damp) * dt;
+        it.vel.y += ((it.target.y - it.pos.y) * stiff - it.vel.y * damp) * dt;
+        it.vel.z += ((tz - it.pos.z) * stiff - it.vel.z * damp) * dt;
+        it.pos.addScaledVector(it.vel, dt);
         it.rot.x += dt * it.spin.x * 0.5;
         it.rot.y += dt * it.spin.y * 0.5;
         it.rot.z += dt * it.spin.z * 0.5;
+        it.mandala = false;
+      } else if (this.state === 'EXPLODED') {
+        // --- взрывной разлёт с ускорением и вращением ---
+        it.pos.addScaledVector(it.vel, dt);
+        it.vel.multiplyScalar(Math.max(0, 1 - dt * 1.15));
+        it.rot.x += dt * it.spin.x * 1.7;
+        it.rot.y += dt * it.spin.y * 1.7;
+        it.rot.z += dt * it.spin.z * 1.7;
         it.mandala = false;
       } else if (slow && this._mandalaBuffer.includes(i)) {
         // --- мандала у курсора, вытянута вдоль направления движения ---
@@ -321,29 +392,20 @@ export class PuzzleMatrix {
         const my = cursor.y + ex * sa + ey * ca;
         const mz = cursor.z + 0.15 + Math.sin(a * 2.0) * 0.25;
         this._v.set(mx, my, mz);
-        it.pos.lerp(this._v, Math.min(1, dt * 6.0));
+        it.pos.lerp(this._v, springK);
         it.rot.x += dt * 1.4;
         it.rot.y += dt * 1.1;
         it.rot.z += dt * 0.8;
         it.mandala = true;
-        mandalaIndex++;
       } else {
         // --- свободное падение ---
         it.mandala = false;
-        if (this.impulseForce > 0.001) {
-          it.pos.addScaledVector(it.vel, dt);
-          this.impulseForce *= Math.max(0, 1 - dt * 1.05);
-          it.rot.x += dt * it.spin.x * 1.6;
-          it.rot.y += dt * it.spin.y * 1.6;
-          it.rot.z += dt * it.spin.z * 1.6;
-        } else {
-          it.pos.y += it.vel.y * ts * dt;
-          it.pos.x += it.vel.x * ts * dt + Math.sin(t * 0.6 + it.phase) * 0.004;
-          const spinK = slow ? 0.03 : 1.0;
-          it.rot.x += dt * it.spin.x * spinK;
-          it.rot.y += dt * it.spin.y * spinK;
-          it.rot.z += dt * it.spin.z * spinK;
-        }
+        it.pos.y += it.vel.y * ts * dt;
+        it.pos.x += it.vel.x * ts * dt + Math.sin(t * 0.6 + it.phase) * 0.004;
+        const spinK = slow ? 0.03 : 1.0;
+        it.rot.x += dt * it.spin.x * spinK;
+        it.rot.y += dt * it.spin.y * spinK;
+        it.rot.z += dt * it.spin.z * spinK;
         // зацикливание сверху
         if (it.pos.y < FALL_BOTTOM) {
           it.pos.y = FALL_TOP + Math.random() * 10;
@@ -371,6 +433,15 @@ export class PuzzleMatrix {
       this._m.compose(it.pos, this._q, this._s);
       it.main.setMatrixAt(it.inst, this._m);
       it.outline.setMatrixAt(it.inst, this._m);
+    }
+
+    // Голографическая окраска сканера: контуры осколков
+    if (this._scan && this._scan.amt > 0.004 && this._scan.color) {
+      const s = this._scan;
+      for (const tp of this.types) {
+        tp.outlineMat.color.copy(tp._baseOutline).lerp(s.color, s.amt);
+        tp.glass.emissive.copy(tp._baseEmissive).lerp(s.color, s.amt);
+      }
     }
 
     // Обновляем буферы инстансов

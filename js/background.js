@@ -186,6 +186,14 @@ export function createBackground(scene) {
 
   /* ---------- СОСТОЯНИЕ ---------- */
   const state = { time: 0 };
+  const baseColors = {
+    matrix: new THREE.Color('#39ff88'),
+    floorA: new THREE.Color('#00e5ff'),
+    floorB: new THREE.Color('#ff2ec4'),
+    ceilA: new THREE.Color('#39ff88'),
+    ceilB: new THREE.Color('#00e5ff'),
+  };
+  let scanTint = null;
 
   const api = {
     group,
@@ -193,10 +201,15 @@ export function createBackground(scene) {
     setThemeColors(theme) {
       // theme: { matrix, gridA, gridB, dust: [c1,c2,c3], nebula: [c1,c2,c3] }
       if (theme.matrix) {
-        matrixMat.uniforms.uColor.value.set(theme.matrix);
-        threadMat.uniforms.uColor.value.set(theme.matrix);
+        baseColors.matrix.set(theme.matrix);
+        matrixMat.uniforms.uColor.value.copy(baseColors.matrix);
+        threadMat.uniforms.uColor.value.copy(baseColors.matrix);
       }
       if (theme.gridA && theme.gridB) {
+        baseColors.floorA.set(theme.gridA);
+        baseColors.floorB.set(theme.gridB);
+        baseColors.ceilA.set(theme.gridB);
+        baseColors.ceilB.set(theme.gridA);
         gridFloorMat.setPalette(theme.gridA, theme.gridB);
         gridCeilMat.setPalette(theme.gridB, theme.gridA);
       }
@@ -214,6 +227,10 @@ export function createBackground(scene) {
           sp.material.color.set(theme.nebula[i % theme.nebula.length]);
         });
       }
+    },
+    /** Голографическая окраска сканера (0..1). */
+    setScanTint(color, amt) {
+      scanTint = { color: color ? color.clone() : null, amt: amt || 0 };
     },
     setOpacity(k) {
       matrixMat.uniforms.uOpacity.value = 0.85 * k;
@@ -237,6 +254,20 @@ export function createBackground(scene) {
       dustMat.update(time, pointer);
       gridFloorMat.update(time, cursorXZ);
       gridCeilMat.update(time, cursorXZ);
+
+      // Окраска сканера
+      if (scanTint && scanTint.amt > 0.004 && scanTint.color) {
+        const s = scanTint;
+        matrixMat.uniforms.uColor.value.copy(baseColors.matrix).lerp(s.color, s.amt);
+        threadMat.uniforms.uColor.value.copy(baseColors.matrix).lerp(s.color, s.amt);
+        gridFloorMat.uniforms.uColorA.value.copy(baseColors.floorA).lerp(s.color, s.amt);
+        gridFloorMat.uniforms.uColorB.value.copy(baseColors.floorB).lerp(s.color, s.amt);
+        gridCeilMat.uniforms.uColorA.value.copy(baseColors.ceilA).lerp(s.color, s.amt);
+        gridCeilMat.uniforms.uColorB.value.copy(baseColors.ceilB).lerp(s.color, s.amt);
+        dustMat.setTint(s.color, s.amt);
+      } else {
+        dustMat.setTint(null, 0);
+      }
 
       // Дыхание туманностей
       nebulaSprites.forEach((sp, i) => {

@@ -2,6 +2,7 @@
    DROOG.SIGNAL — postprocessing.js
    Безопасная постобработка:
      • RenderPass → UnrealBloomPass (неоновое свечение) →
+       ScanTint (голографическая окраска сканера) →
        GravitationalLens (линза чёрной дыры) →
        ChromaticAberration (RGB-расщепление) →
        RadialBlur (гиперпрыжок) → OutputPass (ACES + sRGB);
@@ -11,7 +12,7 @@
    ============================================================ */
 
 import * as THREE from 'three';
-import { RadialBlurShader, GravLensShader } from './shader_engine.js';
+import { RadialBlurShader, GravLensShader, ScanTintShader } from './shader_engine.js';
 
 /* Хроматическая аберрация: сдвиг R/B каналов к краям кадра */
 const ChromaticAberrationShader = {
@@ -49,9 +50,11 @@ const ChromaticAberrationShader = {
 export function setupPostprocessing(renderer, scene, camera) {
   let composer = null;
   let bloomPass = null;
-  let chromaUniforms = ChromaticAberrationShader.uniforms;
-  let lensUniforms = GravLensShader.uniforms;
-  let radialUniforms = RadialBlurShader.uniforms;
+  // ВАЖНО: ShaderPass клонирует uniforms — сеттеры работают с uniform-ами пасса
+  let chromaUniforms = null;
+  let lensUniforms = null;
+  let radialUniforms = null;
+  let scanTintUniforms = null;
   let healthy = true;
 
   const api = {
@@ -79,16 +82,23 @@ export function setupPostprocessing(renderer, scene, camera) {
 
     /** Радиальное размытие (гиперпрыжок) 0..~0.6 */
     setRadialBlur(amount) {
-      radialUniforms.uAmount.value = Math.max(0, amount || 0);
+      if (radialUniforms) radialUniforms.uAmount.value = Math.max(0, amount || 0);
     },
     /** Хроматическая аберрация (по умолчанию 0.0018) */
     setChroma(amount) {
-      chromaUniforms.uAmount.value = amount;
+      if (chromaUniforms) chromaUniforms.uAmount.value = amount;
     },
     /** Гравитационная линза чёрной дыры: strength 0..1, center в UV */
     setLens(strength, u, v) {
+      if (!lensUniforms) return;
       lensUniforms.uStrength.value = Math.max(0, strength || 0);
       if (typeof u === 'number') lensUniforms.uCenter.value.set(u, v);
+    },
+    /** Голографическая окраска сканера: amount 0..1, цвет */
+    setScanTint(amount, r, g, b) {
+      if (!scanTintUniforms) return;
+      scanTintUniforms.uAmount.value = Math.max(0, amount || 0);
+      if (typeof r === 'number') scanTintUniforms.uColor.value.setRGB(r, g, b);
     },
 
     render() {
@@ -151,14 +161,22 @@ export function setupPostprocessing(renderer, scene, camera) {
       );
       c.addPass(bloom);
 
+      // Голографическая окраска сканера
+      const scanTint = new ShaderPass(ScanTintShader);
+      scanTintUniforms = scanTint.uniforms;
+      safeAdd(c, scanTint);
+
       // Линза чёрной дыры
       const lens = new ShaderPass(GravLensShader);
+      lensUniforms = lens.uniforms;
       safeAdd(c, lens);
 
       const chroma = new ShaderPass(ChromaticAberrationShader);
+      chromaUniforms = chroma.uniforms;
       safeAdd(c, chroma);
 
       const radial = new ShaderPass(RadialBlurShader);
+      radialUniforms = radial.uniforms;
       safeAdd(c, radial);
 
       const output = new OutputPass();
