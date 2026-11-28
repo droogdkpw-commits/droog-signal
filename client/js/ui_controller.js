@@ -1,7 +1,7 @@
 /* ============================================================
    DROOG.SIGNAL — ui_controller.js
-   Темы (Cyberpunk/Space/Minimal), кастомный курсор, счётчики FPS
-   и частиц, вступительная GSAP-анимация, сохранение темы.
+   HUD-панель (СОБРАТЬ ПАЗЛ / ИМПУЛЬС / режимы / ползунок времени),
+   темы, кастомный курсор и реакция на движение (Bullet Time).
    ============================================================ */
 
 const THEMES = {
@@ -11,92 +11,86 @@ const THEMES = {
 };
 
 export class UIController {
-  /**
-   * @param {import('./shader_engine.js').ShaderEngine} shaderEngine
-   * @param {{ scene: any, onTheme?: (t: string) => void }} opts
-   */
-  constructor(shaderEngine, { scene, onTheme } = {}) {
-    this.shaderEngine = shaderEngine;
+  constructor({ scene, onTheme, onAssemble, onImpulse, onDisassemble, onMode } = {}) {
     this.scene = scene;
-    this.onTheme = onTheme;
-    this.cursorEl = document.getElementById('cursor');
-    this.fpsEl = document.getElementById('fps');
-    this.particlesEl = document.getElementById('particles');
-    this.pointer = { x: 0, y: 0, px: 0, py: 0 };
-
-    // Счётчик частиц в UI (из конфига сцены можно вытащить, но захардкодим значение)
-    if (this.particlesEl) this.particlesEl.textContent = '2.6K';
+    this.pointer = { x: 0, y: 0 };
+    this.lastMoveTime = 0;          // время последнего движения мыши (для Bullet Time)
+    this.baseTimeScale = 1;         // базовая скорость (ползунок)
 
     this._bindCursor();
-    this._bindThemeButtons();
+    this._bindHud();
+    this._bindThemes();
     this._restoreTheme();
-    this._intro();
+
+    // колбэки
+    this.cb = { onTheme, onAssemble, onImpulse, onDisassemble, onMode };
   }
 
-  /* ---------- Кастомный курсор ---------- */
+  /* ---------- курсор + детекция движения ---------- */
   _bindCursor() {
+    const cur = document.getElementById('cursor');
     window.addEventListener('pointermove', (e) => {
-      this.pointer.px = this.pointer.x;
-      this.pointer.py = this.pointer.y;
-      // Нормализуем в диапазон [-1, 1] для сцены
       this.pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
       this.pointer.y = (e.clientY / window.innerHeight) * 2 - 1;
-      if (this.cursorEl) {
-        this.cursorEl.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
-      }
+      this.lastMoveTime = performance.now();
+      if (cur) cur.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
     });
-
-    // Увеличиваем курсор над интерактивными элементами
     window.addEventListener('pointerover', (e) => {
-      if (e.target.closest('a, button')) this.cursorEl?.classList.add('is-active');
+      if (e.target.closest('a,button,input')) cur?.classList.add('is-active');
     });
     window.addEventListener('pointerout', (e) => {
-      if (e.target.closest('a, button')) this.cursorEl?.classList.remove('is-active');
+      if (e.target.closest('a,button,input')) cur?.classList.remove('is-active');
     });
   }
 
-  /* ---------- Темы ---------- */
-  _bindThemeButtons() {
-    document.querySelectorAll('.theme-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.setTheme(btn.dataset.theme);
+  /* ---------- HUD ---------- */
+  _bindHud() {
+    const on = (id, fn) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('click', fn);
+    };
+    on('btnAssemble', () => this.cb.onAssemble?.());
+    on('btnImpulse', () => this.cb.onImpulse?.());
+    on('btnDisassemble', () => this.cb.onDisassemble?.());
+
+    document.querySelectorAll('.mode-btn').forEach((b) => {
+      b.addEventListener('click', () => {
+        document.querySelectorAll('.mode-btn').forEach((x) => x.classList.toggle('is-active', x === b));
+        this.cb.onMode?.(b.dataset.mode);
       });
     });
+
+    const slider = document.getElementById('timeSlider');
+    if (slider) {
+      slider.addEventListener('input', () => {
+        this.baseTimeScale = parseFloat(slider.value);
+        document.getElementById('timeVal').textContent = this.baseTimeScale.toFixed(2);
+      });
+    }
   }
 
+  /* ---------- темы ---------- */
+  _bindThemes() {
+    document.querySelectorAll('.theme-btn').forEach((btn) => {
+      btn.addEventListener('click', () => this.setTheme(btn.dataset.theme));
+    });
+  }
   setTheme(name) {
     if (!THEMES[name]) return;
     document.documentElement.setAttribute('data-theme', name);
-    document.querySelectorAll('.theme-btn').forEach((b) => {
-      b.classList.toggle('is-active', b.dataset.theme === name);
-    });
-    // Пробрасываем палитру в шейдеры и объекты сцены
+    document.querySelectorAll('.theme-btn').forEach((b) => b.classList.toggle('is-active', b.dataset.theme === name));
     const t = THEMES[name];
-    this.shaderEngine.setPalette([t.accent, t.accent2, t.accent3]);
     this.scene?.setThemeColors(t.accent, t.accent2, t.accent3);
-    this.onTheme?.(name);
-    try { localStorage.setItem('signal-theme', name); } catch { /* приватный режим */ }
+    this.cb.onTheme?.(name);
+    try { localStorage.setItem('signal-theme', name); } catch {}
   }
-
   _restoreTheme() {
-    let saved = null;
-    try { saved = localStorage.getItem('signal-theme'); } catch { /* noop */ }
-    this.setTheme(saved || 'cyberpunk');
+    let s = null; try { s = localStorage.getItem('signal-theme'); } catch {}
+    this.setTheme(s || 'cyberpunk');
   }
 
-  /* ---------- Вступительная анимация ---------- */
-  _intro() {
-    if (!window.gsap) {
-      document.querySelectorAll('.reveal').forEach((el) => el.style.opacity = '1');
-      return;
-    }
-    const tl = gsap.timeline({ defaults: { ease: 'power3.out' } });
-    tl.to('.reveal', { opacity: 1, y: 0, duration: 1.1, stagger: 0.14 }, 0.2)
-      .from(this.scene?.group?.scale ?? { x: 1 }, { scale: 0, duration: 1.4, ease: 'elastic.out(1, .6)' }, 0.3);
-  }
-
-  /** Вызывается из main: обновляет FPS-счётчик. */
-  setFps(fps) {
-    if (this.fpsEl) this.fpsEl.textContent = String(fps);
-  }
+  /** FPS-счётчик. */
+  setFps(f) { const el = document.getElementById('fps'); if (el) el.textContent = String(f); }
+  /** Число осколков. */
+  setParticles(n) { const el = document.getElementById('particles'); if (el) el.textContent = String(n); }
 }

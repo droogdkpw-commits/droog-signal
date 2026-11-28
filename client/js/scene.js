@@ -1,129 +1,230 @@
 /* ============================================================
    DROOG.SIGNAL — scene.js
-   Создаёт Three.js-сцену: поле частиц (небула), центральный
-   реактивный 3D-объект и параллакс. Объект реагирует на курсор.
+   Собирает всю 3D-сцену: фон-небулу, многослойный артефакт
+   (плазменное ядро + гироскопические PBR-кольца + микромодули +
+   энергетические дуги), пазл на InstancedMesh и постобработку.
    ============================================================ */
 
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { PlasmaMaterial, NebulaMaterial } from './shader_engine.js';
+import { PuzzleMatrix } from './puzzle_matrix.js';
+import { setupPostprocessing } from './postprocessing.js';
 
-const PARTICLE_COUNT = 2600;
-const SPHERE_RADIUS = 11;
-
-/**
- * Инициализирует сцену и возвращает API для обновления/рендера.
- * @param {THREE.ShaderMaterial} particleMaterial — материал из ShaderEngine
- */
-export function initScene(particleMaterial) {
-  // ---------- Рендерер ----------
+export function initScene() {
+  // ---------- рендерер / сцена / камера ----------
   const canvas = document.getElementById('scene');
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.1;
 
-  // ---------- Сцена и камера ----------
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 100);
+  const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 120);
   camera.position.set(0, 0, 9);
 
-  // ---------- Частицы ----------
-  const geo = new THREE.BufferGeometry();
-  const positions = new Float32Array(PARTICLE_COUNT * 3);
-  const colors = new Float32Array(PARTICLE_COUNT * 3);
-  const scales = new Float32Array(PARTICLE_COUNT);
-  const randoms = new Float32Array(PARTICLE_COUNT * 3);
+  // окружение для PBR-отражений (металл колец)
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 
-  // Палитра темы по умолчанию (cyberpunk)
-  const palette = [new THREE.Color('#00ff9d'), new THREE.Color('#ff2ec4'), new THREE.Color('#00e5ff')];
+  // ---------- свет ----------
+  scene.add(new THREE.AmbientLight(0x1a2030, 0.6));
+  const key = new THREE.DirectionalLight(0xffffff, 2.2);
+  key.position.set(5, 6, 4);
+  scene.add(key);
+  const p1 = new THREE.PointLight(0x00ff9d, 40, 30);
+  p1.position.set(-4, 2, 3);
+  const p2 = new THREE.PointLight(0xff2ec4, 40, 30);
+  p2.position.set(4, -2, 3);
+  scene.add(p1, p2);
+
+  // ---------- фон: небула ----------
+  const nebulaMat = new NebulaMaterial();
+  const N = 2600;
+  const pos = new Float32Array(N * 3);
+  const col = new Float32Array(N * 3);
+  const scl = new Float32Array(N);
+  const rnd = new Float32Array(N * 3);
+  const pal = [new THREE.Color('#00ff9d'), new THREE.Color('#ff2ec4'), new THREE.Color('#00e5ff')];
   const tmp = new THREE.Color();
-
-  for (let i = 0; i < PARTICLE_COUNT; i++) {
-    // Сферическое распределение с плотностью ближе к «ядру» для эффекта туманности
-    const r = SPHERE_RADIUS * Math.cbrt(Math.random());
-    const theta = Math.random() * Math.PI * 2;
-    const phi = Math.acos(2 * Math.random() - 1);
-    positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-    positions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta) * 0.7; // приплюснуто по вертикали
-    positions[i * 3 + 2] = r * Math.cos(phi);
-
-    // Случайный цвет из палитры
-    tmp.copy(palette[Math.floor(Math.random() * palette.length)]);
-    colors[i * 3] = tmp.r; colors[i * 3 + 1] = tmp.g; colors[i * 3 + 2] = tmp.b;
-
-    scales[i] = 0.5 + Math.random() * 1.5;
-    randoms[i * 3] = Math.random(); randoms[i * 3 + 1] = Math.random(); randoms[i * 3 + 2] = Math.random();
+  for (let i = 0; i < N; i++) {
+    const r = 11 * Math.cbrt(Math.random());
+    const th = Math.random() * Math.PI * 2;
+    const ph = Math.acos(2 * Math.random() - 1);
+    pos[i * 3] = r * Math.sin(ph) * Math.cos(th);
+    pos[i * 3 + 1] = r * Math.sin(ph) * Math.sin(th) * 0.7;
+    pos[i * 3 + 2] = r * Math.cos(ph);
+    tmp.copy(pal[(Math.random() * pal.length) | 0]);
+    col[i * 3] = tmp.r; col[i * 3 + 1] = tmp.g; col[i * 3 + 2] = tmp.b;
+    scl[i] = 0.5 + Math.random() * 1.5;
+    rnd[i * 3] = Math.random(); rnd[i * 3 + 1] = Math.random(); rnd[i * 3 + 2] = Math.random();
   }
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.setAttribute('aScale', new THREE.BufferAttribute(scales, 1));
-  geo.setAttribute('aRandom', new THREE.BufferAttribute(randoms, 3));
+  const nGeo = new THREE.BufferGeometry();
+  nGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  nGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  nGeo.setAttribute('aScale', new THREE.BufferAttribute(scl, 1));
+  nGeo.setAttribute('aRandom', new THREE.BufferAttribute(rnd, 3));
+  const nebula = new THREE.Points(nGeo, nebulaMat);
+  scene.add(nebula);
 
-  const particles = new THREE.Points(geo, particleMaterial);
-  scene.add(particles);
-
-  // ---------- Центральный 3D-объект (реагирует на курсор) ----------
+  // ---------- артефакт ----------
   const group = new THREE.Group();
-
-  // Проволочный икосаэдр — «каркас»
-  const shell = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(1.6, 1),
-    new THREE.MeshBasicMaterial({ color: '#00ff9d', wireframe: true, transparent: true, opacity: 0.5 })
-  );
-  // Внутреннее ядро — светящийся
-  const core = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(0.85, 2),
-    new THREE.MeshBasicMaterial({ color: '#ff2ec4', transparent: true, opacity: 0.85 })
-  );
-  // Кольцо вокруг
-  const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(2.4, 0.02, 16, 120),
-    new THREE.MeshBasicMaterial({ color: '#00e5ff', transparent: true, opacity: 0.7 })
-  );
-  ring.rotation.x = Math.PI / 2.6;
-
-  group.add(shell, core, ring);
-  group.position.set(0, 0, -1.5);
   scene.add(group);
 
-  // ---------- API ----------
-  const api = {
-    renderer, scene, camera, particles, group, shell, core, ring,
+  // ядро-плазма
+  const plasmaMat = new PlasmaMaterial();
+  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(1.15, 4), plasmaMat);
+  group.add(core);
 
-    /** Обновляет палитру объекта и (опционально) перекрашивает частицы. */
+  // гироскопические кольца (PBR)
+  const ringMats = [];
+  const rings = [];
+  const ringDefs = [
+    { r: 1.65, tube: 0.05, color: 0x00ff9d, tilt: 0.4, spin: 0.35 },
+    { r: 2.05, tube: 0.04, color: 0x00e5ff, tilt: 1.1, spin: -0.28 },
+    { r: 2.45, tube: 0.035, color: 0xff2ec4, tilt: 1.6, spin: 0.22 },
+    { r: 1.85, tube: 0.03, color: 0xffb300, tilt: 2.1, spin: 0.4 },
+  ];
+  const ringGroup = new THREE.Group();
+  group.add(ringGroup);
+  ringDefs.forEach((d, i) => {
+    const m = new THREE.MeshPhysicalMaterial({
+      color: d.color, metalness: 1.0, roughness: 0.22, clearcoat: 0.6,
+      emissive: d.color, emissiveIntensity: 0.35,
+    });
+    ringMats.push(m);
+    const mesh = new THREE.Mesh(new THREE.TorusGeometry(d.r, d.tube, 16, 160), m);
+    mesh.rotation.set(d.tilt, 0, i * 0.5);
+    mesh.userData = { base: new THREE.Vector3(0, 0, 0), tilt: d.tilt, spin: d.spin };
+    ringGroup.add(mesh);
+    rings.push(mesh);
+  });
+
+  // микромодули + дуги
+  const moduleGroup = new THREE.Group();
+  group.add(moduleGroup);
+  const MODULES = 12;
+  const modules = [];
+  const moduleGeo = new THREE.OctahedronGeometry(0.12, 0);
+  for (let i = 0; i < MODULES; i++) {
+    const m = new THREE.Mesh(moduleGeo, new THREE.MeshStandardMaterial({
+      color: 0x00ff9d, metalness: 0.9, roughness: 0.3, emissive: 0x00ff9d, emissiveIntensity: 0.6,
+    }));
+    moduleGroup.add(m);
+    modules.push({ mesh: m, ang: (i / MODULES) * Math.PI * 2, radius: 2.6 + (i % 3) * 0.25, y: (i % 4 - 1.5) * 0.6 });
+  }
+  // дуги-связи (от ядра к модулям)
+  const arcGroup = new THREE.Group();
+  group.add(arcGroup);
+  const arcMat = new THREE.LineBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending });
+  const arcs = [];
+  modules.forEach((mod) => {
+    const g = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(Math.cos(mod.ang) * mod.radius, mod.y, Math.sin(mod.ang) * mod.radius),
+    ]);
+    const line = new THREE.Line(g, arcMat);
+    arcGroup.add(line);
+    arcs.push({ line, mod });
+  });
+
+  // ---------- пазл ----------
+  const puzzle = new PuzzleMatrix();
+  const [triMesh, hexMesh] = puzzle.meshes;
+  // привязываем состояние к мешам
+  puzzle.bind(0, 90, triMesh);
+  puzzle.bind(90, 130, hexMesh);
+  scene.add(triMesh, hexMesh);
+  puzzle.ripplesPool.forEach((r) => scene.add(r));
+
+  // ---------- постобработка ----------
+  const post = setupPostprocessing(renderer, scene, camera);
+
+  // ---------- состояние ----------
+  const cursor = new THREE.Vector3(0, 0, 0);
+  let explode = 0;
+
+  // ---------- API ----------
+  return {
+    renderer, scene, camera, group, ringGroup, moduleGroup, arcGroup, core, rings, modules, puzzle, plasmaMat, nebulaMat, post,
+
     setThemeColors(a, b, c) {
-      shell.material.color.set(a);
-      core.material.color.set(b);
-      ring.material.color.set(c);
+      plasmaMat.setPalette([a, b, c]);
+      p1.color.set(a); p2.color.set(b);
+      arcMat.color.set(c);
+      ringMats.forEach((m, i) => {
+        const cols = [a, c, b, '#ffb300'];
+        m.color.set(cols[i]); m.emissive.set(cols[i]);
+      });
     },
 
-    /** Обновление каждого кадра: реакция на курсор + вращение. */
+    setMode(mode) {
+      puzzle.setMode(mode);
+      const wire = mode === 'wireframe';
+      core.material.wireframe = wire;
+      ringMats.forEach((m) => { m.wireframe = wire; });
+      moduleGroup.children.forEach((mm) => { mm.material.wireframe = wire; mm.material.opacity = mode === 'xray' ? 0.4 : 1; mm.material.transparent = mode === 'xray'; });
+      if (mode === 'xray') { core.material.transparent = true; core.material.opacity = 0.45; }
+      else { core.material.transparent = false; core.material.opacity = 1; }
+    },
+
+    setExplode(k) { explode = k; },
+
     update(dt, pointer, time) {
-      // Плавный поворот объекта за курсором
+      plasmaMat.update(time);
+      nebulaMat.update(time);
+
+      // курсор-реакция артефакта
       const targetY = pointer.x * 0.9;
       const targetX = pointer.y * 0.5;
-      group.rotation.y += (targetY - group.rotation.y) * 0.06;
-      group.rotation.x += (targetX - group.rotation.x) * 0.06;
-      // Лёгкое «парение»
-      group.position.y = Math.sin(time * 0.8) * 0.25;
+      group.rotation.y += (targetY - group.rotation.y) * 0.05;
+      group.rotation.x += (targetX - group.rotation.x) * 0.05;
+      core.rotation.y += dt * 0.2;
+      core.rotation.x += dt * 0.12;
 
-      // Медленное вращение частиц вокруг оси
-      particles.rotation.y = time * 0.02;
-      particles.rotation.x = Math.sin(time * 0.12) * 0.1;
+      // кольца вращаются
+      rings.forEach((r, i) => {
+        r.rotation.z += dt * r.userData.spin;
+        r.rotation.y += dt * r.userData.spin * 0.5;
+        // exploded view: раздвигаем кольца
+        const off = explode * (0.6 + i * 0.55);
+        r.position.set(0, 0, off);
+      });
+      // модули орбитируют
+      modules.forEach((mod) => {
+        mod.ang += dt * 0.5;
+        const baseR = mod.radius + explode * 1.2;
+        mod.mesh.position.set(Math.cos(mod.ang) * baseR, mod.y, Math.sin(mod.ang) * baseR);
+        mod.mesh.rotation.x += dt; mod.mesh.rotation.y += dt;
+      });
+      // дуги тянутся к модулям
+      arcs.forEach((a) => {
+        const pos = a.mod.mesh.position;
+        a.line.geometry.dispose();
+        a.line.geometry = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), pos.clone()]);
+      });
 
-      // Параллакс камеры за курсором
-      camera.position.x += (pointer.x * 1.1 - camera.position.x) * 0.05;
-      camera.position.y += (-pointer.y * 0.7 - camera.position.y) * 0.05;
+      // пазл обновляется отдельным вызовом updatePuzzle() (нужен timeScale)
+
+      // параллакс камеры
+      camera.position.x += (pointer.x * 1.1 - camera.position.x) * 0.04;
+      camera.position.y += (-pointer.y * 0.7 - camera.position.y) * 0.04;
       camera.lookAt(0, 0, 0);
     },
 
-    /** Обновляет размер при изменении окна. */
+    updatePuzzle(dt, timeScale, pointer, time) {
+      cursor.set(pointer.x * 4, pointer.y * 2.5 + 1, 0);
+      this.puzzle.update(dt, timeScale, cursor, time);
+    },
+
     resize(w, h) {
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      post.setSize(w, h);
     },
 
-    render() { renderer.render(scene, camera); },
+    render() { post.render(); },
   };
-
-  return api;
 }
