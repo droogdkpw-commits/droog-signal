@@ -1,8 +1,9 @@
-﻿/* ============================================================
+/* ============================================================
    DROOG.SIGNAL — main.js (точка входа)
    Инициализация сцены с фатальным фолбэком, RAF-цикл,
-   Bullet Time через GSAP (timeScale → 0.015), FPS-метрики,
-   ударные волны по клику, горячие клавиши и пост-загрузочный HUD.
+   Bullet Time через GSAP, чёрная дыра по зажатию ЛКМ,
+   лазерный скан (8 с + кнопка), гиперпрыжок тем, скролл-камера,
+   FPS-метрики, горячие клавиши.
    ============================================================ */
 
 import { initScene } from './scene.js';
@@ -22,13 +23,13 @@ function showFatal(err) {
     const loader = document.getElementById('bootLoader');
     if (loader) loader.classList.add('is-hidden');
   } catch (e) { /* noop */ }
-  // Скрипт продолжает жить: даже при фатале показываем текст, а не пустоту
 }
 
 /* ---------- СЦЕНА ---------- */
 let scene = null;
 try {
   scene = initScene();
+  window.__SIGNAL_SCENE__ = scene; // отладочный хук (и для тестов)
 } catch (err) {
   console.warn('[DROOG.SIGNAL] scene init failed:', err && err.message);
   showFatal(err);
@@ -43,13 +44,12 @@ if (scene) {
   ui = new UIController({
     scene,
     audio,
-    onAssemble: () => scene && scene.puzzle.assemble(),
-    onImpulse: () => scene && scene.spawnShockwave(null),
-    onDisassemble: () => { if (!scene) return; scene.setExplode(1); scene.puzzle.disassemble(); },
-    onMode: (m) => {
-      if (!scene) return;
-      scene.setMode(m);
-    },
+    onAssemble: () => { scene.puzzle.assemble(); audio.impulse(90, 0.25, 0.35); },
+    onImpulse: () => { scene.spawnShockwave(null); audio.impulse(140, 0.4, 0.6); },
+    onDisassemble: () => { scene.setExplode(1); scene.puzzle.disassemble(); audio.impulse(80, 0.3, 0.4); },
+    onMode: (m) => { scene.setMode(m); },
+    onThemeChange: (name) => { audio.hyperspace(); scene.warpTransition(name); },
+    onScan: () => { scene.triggerScan(); audio.impulse(300, 0.5, 0.25); },
   });
 }
 
@@ -90,16 +90,37 @@ function exitBullet() {
   ui && ui.setBullet(false);
 }
 
-/* ---------- УДАРНАЯ ВОЛНА ПО КЛИКУ ---------- */
+/* ---------- ЧЁРНАЯ ДЫРА ПО ЗАЖАТИЮ ЛКМ ---------- */
+let holding = false;
 if (scene) {
-  window.addEventListener('pointerdown', (e) => {
-    const t = e.target;
-    if (t && t.closest && t.closest('button, a, input, select, textarea, .hud, .hdr, .ftr, .theme-btn')) return;
+  const isUI = (t) => t && t.closest && t.closest('button, a, input, select, textarea, .hud, .hdr, .ftr, .theme-btn, .showcase__btn');
+  const onDown = (e) => {
+    if (isUI(e.target)) return;
+    if (typeof e.button === 'number' && e.button !== 0) return;
+    holding = true;
     const ndcX = (e.clientX / window.innerWidth) * 2 - 1;
     const ndcY = 1 - (e.clientY / window.innerHeight) * 2;
-    const world = scene.pointerToWorld ? scene.pointerToWorld(ndcX, ndcY) : null;
-    scene.spawnShockwave(world);
-  });
+    const world = scene.pointerToWorld(ndcX, ndcY);
+    scene.setBlackHole(world);
+    audio.startBlackHoleHum();
+    ui && ui.setBlackHole(true);
+  };
+  const onUp = () => {
+    if (!holding) return;
+    holding = false;
+    scene.releaseBlackHole();
+    audio.stopBlackHoleHum();
+    audio.impulse(160, 0.5, 0.7); // сверхновая
+    ui && ui.setBlackHole(false);
+  };
+  window.addEventListener('pointerdown', onDown);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+}
+
+/* ---------- ЛАЗЕРНЫЙ СКАН КАЖДЫЕ 8 С ---------- */
+if (scene) {
+  setInterval(() => { scene.triggerScan(); }, 8000);
 }
 
 /* ---------- ГОРЯЧИЕ КЛАВИШИ ---------- */
@@ -110,6 +131,7 @@ if (scene) {
     if (k === 'a') scene.puzzle.assemble();
     else if (k === 'i') scene.spawnShockwave(null);
     else if (k === 'd') scene.setExplode(scene.state.explodeTarget > 0.5 ? 0 : 1);
+    else if (k === 's') scene.triggerScan();
     else if (k === '1') scene.setMode('solid');
     else if (k === '2') scene.setMode('wire');
     else if (k === '3') scene.setMode('xray');
@@ -121,11 +143,33 @@ if (scene) {
   });
 }
 
+/* ---------- СКРОЛЛ: камера по сплайну + витрины услуг ---------- */
+function setupScroll() {
+  if (!scene) return;
+  const onScroll = () => {
+    const doc = document.documentElement;
+    const max = doc.scrollHeight - window.innerHeight;
+    scene.setScroll(max > 0 ? window.scrollY / max : 0);
+  };
+  window.addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+
+  const showcases = document.querySelectorAll('.showcase');
+  if ('IntersectionObserver' in window && showcases.length) {
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((en) => { if (en.isIntersecting) en.target.classList.add('is-in'); });
+    }, { threshold: 0.25 });
+    showcases.forEach((s) => io.observe(s));
+  } else {
+    showcases.forEach((s) => s.classList.add('is-in'));
+  }
+}
+setupScroll();
+
 /* ---------- ЗАГРУЗКА: скрываем сплэш ---------- */
 function markReady() {
   const loader = document.getElementById('bootLoader');
   if (loader) loader.classList.add('is-hidden');
-  // Гасим ложный boot-error, если сцена всё-таки стартовала (медленный CDN)
   const err = document.getElementById('bootError');
   if (err) err.classList.remove('is-visible');
   document.body.classList.add('is-ready');
@@ -146,13 +190,11 @@ function loop(now) {
   elapsed += dt;
 
   if (ui) {
-    // Bullet Time: движение мыши тормозит время, 1.2 с покоя — возврат
     const idle = now - ui.lastMoveTime;
     if (!bulletActive && ui.lastMoveTime > 0 && idle < 1200) enterBullet();
     else if (bulletActive && idle >= 1200) exitBullet();
   }
 
-  // Итоговый timeScale
   let ts;
   if (bulletActive || restoring) {
     ts = timeState.v;
@@ -180,6 +222,11 @@ function loop(now) {
       window.__SIGNAL_STATS__.post = scene.post.mode;
       window.__SIGNAL_STATS__.calls = scene.renderer.info.render.calls;
       window.__SIGNAL_STATS__.triangles = scene.renderer.info.render.triangles;
+      window.__SIGNAL_STATS__.camZ = Math.round(scene.camera.position.z * 100) / 100;
+      window.__SIGNAL_STATS__.fov = Math.round(scene.camera.fov * 10) / 10;
+      window.__SIGNAL_STATS__.scroll = Math.round(scene.state.scroll * 1000) / 1000;
+      window.__SIGNAL_STATS__.warp = Math.round(scene.state.warp * 100) / 100;
+      window.__SIGNAL_STATS__.blackHole = Math.round(scene.state.blackHolePull * 100) / 100;
     }
   }
 
@@ -193,6 +240,7 @@ function loop(now) {
       fragments: scene.puzzle.items.length,
       matrix: 1800,
       dust: 3200,
+      vortex: 2500,
       drones: 44,
       rings: 5,
     };

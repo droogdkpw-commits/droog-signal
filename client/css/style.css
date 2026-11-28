@@ -1,4 +1,4 @@
-﻿/* ============================================================
+/* ============================================================
    DROOG.SIGNAL — стили 3D-вселенной + HUD-панель
    Все тексты анимируются через CSS (не зависят от JS),
    чтобы даже при сбое WebGL интерфейс не был пустым.
@@ -255,4 +255,88 @@ body.is-bullet .scanline { opacity:.75; }
 @media (prefers-reduced-motion: reduce) {
   .reveal { animation-duration:.01s; }
   .hud__dot { animation:none; }
+}
+
+/* ---------- СТЕКЛЯННАЯ ПОДЛОЖКА ПОД КОНТЕНТ ---------- */
+.glass-card {
+  position:relative; pointer-events:auto; max-width:660px;
+  padding:26px 30px 28px; border-radius:16px;
+  background:color-mix(in srgb, var(--bg2) 52%, transparent);
+  border:1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  backdrop-filter:blur(14px) saturate(125%);
+  -webkit-backdrop-filter:blur(14px) saturate(125%);
+  box-shadow:0 0 46px rgba(0,0,0,.5), inset 0 0 34px color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.glass-card::before, .glass-card::after {
+  content:""; position:absolute; width:20px; height:20px; border:2px solid var(--accent);
+  filter:drop-shadow(0 0 6px var(--glow));
+}
+.glass-card::before { top:-2px; left:-2px; border-right:none; border-bottom:none; }
+.glass-card::after  { bottom:-2px; right:-2px; border-left:none; border-top:none; }
+.glass-card .hero__kicker { margin-bottom:18px; }
+.glass-card .hero__sub { margin-top:16px; }
+.glass-card .hero__actions { margin-top:22px; }
+
+/* ---------- ВИТРИНЫ УСЛУГ (кинематографический скролл) ---------- */
+.showcase {
+  position:relative; z-index:10; min-height:100vh;
+  display:flex; align-items:center;
+  padding:0 clamp(20px,6vw,96px);
+  opacity:0; transform:translateY(64px);
+  transition:opacity .9s cubic-bezier(.2,.7,.2,1), transform .9s cubic-bezier(.2,.7,.2,1);
+}
+.showcase.is-in { opacity:1; transform:none; }
+#s2 { justify-content:flex-end; }
+#s3 { justify-content:center; text-align:center; }
+.showcase__num {
+  position:absolute; top:50%; left:clamp(16px,5vw,80px); transform:translateY(-50%);
+  font-family:var(--font-display); font-weight:800;
+  font-size:clamp(90px,15vw,220px); line-height:1;
+  color:transparent; -webkit-text-stroke:1px color-mix(in srgb, var(--accent) 35%, transparent);
+  opacity:.55; pointer-events:none; user-select:none;
+}
+#s3 .showcase__num { left:auto; right:auto; width:100%; text-align:center; }
+.showcase__card {
+  position:relative; max-width:560px; padding:34px 38px; border-radius:16px;
+  background:color-mix(in srgb, var(--bg2) 64%, transparent);
+  border:1px solid color-mix(in srgb, var(--accent) 34%, transparent);
+  backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
+  box-shadow:0 0 48px rgba(0,0,0,.5), inset 0 0 30px color-mix(in srgb, var(--accent) 4%, transparent);
+}
+.showcase__card::before {
+  content:""; position:absolute; top:0; left:0; right:0; height:2px;
+  background:linear-gradient(90deg, transparent, var(--accent), transparent);
+  opacity:.6;
+}
+.showcase__title {
+  font-family:var(--font-display); font-weight:700; line-height:1.08;
+  font-size:clamp(22px,3.4vw,40px); margin-bottom:14px; letter-spacing:-.01em;
+}
+.showcase__title em { font-style:normal; color:var(--accent2); }
+.showcase__text { color:var(--muted); font-size:16px; line-height:1.7; margin-bottom:24px; }
+.showcase__btn {
+  font-family:var(--font-mono); font-size:13px; letter-spacing:.06em;
+  display:inline-flex; align-items:center; gap:8px;
+  padding:14px 22px; border-radius:10px; text-decoration:none;
+  background:var(--accent); color:var(--bg); font-weight:700; transition:all .25s;
+}
+.showcase__btn:hover { box-shadow:0 0 30px var(--glow); transform:translateY(-2px); }
+
+/* ---------- HUD: КНОПКА СКАНА ---------- */
+.hud-btn--scan { border-color:color-mix(in srgb, var(--accent3) 55%, transparent); color:var(--accent3); }
+.hud-btn--scan:hover { background:color-mix(in srgb, var(--accent3) 18%, transparent); border-color:var(--accent3); box-shadow:0 0 18px color-mix(in srgb, var(--accent3) 45%, transparent); }
+
+/* ---------- ЧЁРНАЯ ДЫРА: курсор ---------- */
+body.is-blackhole .cursor {
+  border-color:var(--accent2); background:rgba(0,0,0,.85);
+  box-shadow:0 0 30px var(--accent2), inset 0 0 12px #000;
+  transform:scale(1.6);
+}
+body.is-blackhole .cursor i { background:var(--accent2); box-shadow:0 0 18px var(--accent2); }
+
+@media (max-width:720px) {
+  .glass-card { padding:20px; }
+  .showcase { justify-content:center !important; text-align:center; padding:0 20px; }
+  .showcase__card { padding:26px 22px; }
+  .showcase__num { opacity:.3; }
 }

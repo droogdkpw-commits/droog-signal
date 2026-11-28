@@ -168,6 +168,7 @@ const NEBULA_VERT = /* glsl */ `
   uniform float uTime;
   uniform float uSize;
   uniform float uPixelRatio;
+  uniform float uWarp;
   uniform vec2  uPointer;
   attribute float aScale;
   attribute vec3  aRandom;
@@ -190,13 +191,17 @@ const NEBULA_VERT = /* glsl */ `
     pos.x += uPointer.x * 0.7 * (0.4 + aRandom.y);
     pos.y += uPointer.y * 0.5 * (0.4 + aRandom.z);
 
+    // Гиперпрыжок: радиальное растяжение звёзд в световые полосы
+    float rr = length(pos);
+    if (rr > 0.001) pos += normalize(pos) * uWarp * rr * 1.6;
+
     vec4 mv = modelViewMatrix * vec4(pos, 1.0);
     gl_Position = projectionMatrix * mv;
 
     float tw = 0.5 + 0.5 * snoise(pos * 1.4 + vec3(uTime * 0.35));
     gl_PointSize = uSize * aScale * uPixelRatio * (10.0 / max(2.0, -mv.z)) * (0.6 + 0.4 * tw);
     vColor = aColor;
-    vAlpha = 0.18 + 0.6 * tw;
+    vAlpha = (0.18 + 0.6 * tw) * (1.0 + uWarp * 0.6);
   }
 `;
 
@@ -225,6 +230,7 @@ export class NebulaMaterial extends THREE.ShaderMaterial {
         uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
         uPointer: { value: new THREE.Vector2(0, 0) },
         uOpacity: { value: 0.55 },
+        uWarp: { value: 0 },
       },
       transparent: true,
       depthWrite: false,
@@ -235,6 +241,7 @@ export class NebulaMaterial extends THREE.ShaderMaterial {
     this.uniforms.uTime.value = t;
     if (pointer) this.uniforms.uPointer.value.set(pointer.x, pointer.y);
   }
+  setWarp(k) { this.uniforms.uWarp.value = k; }
 }
 
 /* ============================================================
@@ -247,6 +254,7 @@ const MATRIX_VERT = /* glsl */ `
   uniform float uTop;
   uniform float uHeight;
   uniform float uSize;
+  uniform float uWarp;
   uniform vec2  uPointer;
   attribute float aSpeed;
   attribute float aOffset;
@@ -263,6 +271,10 @@ const MATRIX_VERT = /* glsl */ `
     float depthK = clamp((p.z + 52.0) / 60.0, 0.0, 1.0);
     p.x += uPointer.x * (0.6 + depthK * 4.0);
     p.y += uPointer.y * 0.8 * depthK;
+
+    // Гиперпрыжок: радиальное вытягивание глифов в полосы
+    float rr = length(p);
+    if (rr > 0.001) p += normalize(p) * uWarp * rr * 0.8;
 
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     gl_Position = projectionMatrix * mv;
@@ -306,6 +318,7 @@ export class MatrixRainMaterial extends THREE.ShaderMaterial {
         uAtlas: { value: atlas },
         uColor: { value: new THREE.Color('#39ff88') },
         uOpacity: { value: 0.85 },
+        uWarp: { value: 0 },
       },
       transparent: true,
       depthWrite: false,
@@ -316,12 +329,14 @@ export class MatrixRainMaterial extends THREE.ShaderMaterial {
     this.uniforms.uTime.value = t;
     if (pointer) this.uniforms.uPointer.value.set(pointer.x, pointer.y);
   }
+  setWarp(k) { this.uniforms.uWarp.value = k; }
 }
 
 const MATRIX_THREAD_VERT = /* glsl */ `
   uniform float uTime;
   uniform float uTop;
   uniform float uHeight;
+  uniform float uWarp;
   uniform vec2  uPointer;
   attribute float aSpeed;
   attribute float aOffset;
@@ -334,6 +349,8 @@ const MATRIX_THREAD_VERT = /* glsl */ `
     float depthK = clamp((p.z + 52.0) / 60.0, 0.0, 1.0);
     p.x += uPointer.x * (0.6 + depthK * 4.0);
     p.y += uPointer.y * 0.8 * depthK;
+    float rr = length(p);
+    if (rr > 0.001) p += normalize(p) * uWarp * rr * 0.8;
     vAlpha = (1.0 - position.y) * (0.06 + 0.26 * depthK);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   }
@@ -360,6 +377,7 @@ export class MatrixThreadMaterial extends THREE.ShaderMaterial {
         uPointer: { value: new THREE.Vector2(0, 0) },
         uColor: { value: new THREE.Color('#00e5ff') },
         uOpacity: { value: 0.55 },
+        uWarp: { value: 0 },
       },
       transparent: true,
       depthWrite: false,
@@ -370,6 +388,7 @@ export class MatrixThreadMaterial extends THREE.ShaderMaterial {
     this.uniforms.uTime.value = t;
     if (pointer) this.uniforms.uPointer.value.set(pointer.x, pointer.y);
   }
+  setWarp(k) { this.uniforms.uWarp.value = k; }
 }
 
 /* ============================================================
@@ -513,3 +532,265 @@ export function makeGlyphAtlas() {
   tex.wrapT = THREE.ClampToEdgeWrapping;
   return tex;
 }
+
+/* ============================================================
+   ВИХРЬ ЭНЕРГЕТИЧЕСКИХ ИСКР (GPU) — 2500+ частиц по силовым
+   линиям магнитного поля (curl-like toroidal flow) со шлейфами.
+   ============================================================ */
+
+const VORTEX_VERT = /* glsl */ `
+  uniform float uTime;
+  uniform vec3  uCursor;
+  uniform float uPull;   // 0..1 — сила чёрной дыры
+  uniform float uWarp;   // 0..1 — гиперпрыжок
+  attribute vec3  aSeed;
+  attribute float aSpeed;
+  attribute float aRadius;
+  attribute float aTail; // 0 = голова, 1 = хвост
+  attribute vec3  aColor;
+  varying vec3 vColor;
+  varying float vAlpha;
+  ${NOISE_GLSL}
+  void main() {
+    // Тороидальное магнитное поле вокруг ядра + poloidal-колебания
+    float ang = aSeed.x * 6.2831 + uTime * aSpeed;
+    float rad = aRadius + snoise(aSeed * 2.0 + vec3(uTime * 0.2)) * 0.35;
+    vec3 pos = vec3(
+      cos(ang) * rad,
+      sin(ang * 1.7 + aSeed.z * 6.2831) * 0.85,
+      sin(ang) * rad
+    );
+    pos *= 1.0 + 0.15 * sin(uTime * 0.6 + aSeed.y * 6.2831);
+
+    // Хвост тянется против тангенциальной скорости
+    vec3 tangent = normalize(vec3(-sin(ang), cos(ang * 1.7) * 0.4, cos(ang)));
+    pos -= tangent * aTail * (0.06 + aSpeed * 0.10);
+
+    // Чёрная дыра: гравитационное притяжение + спиральное закручивание
+    vec3 toC = uCursor - pos;
+    float dist = length(toC);
+    float fall = 1.0 / (1.0 + dist * dist * 0.22);
+    vec3 radial = normalize(toC + vec3(0.0001));
+    vec3 swirl = normalize(vec3(-toC.z, toC.x, toC.y));
+    pos += (radial + swirl * 0.85) * fall * uPull * 3.4;
+
+    // Гиперпрыжок
+    float rr = length(pos);
+    if (rr > 0.001) pos += normalize(pos) * uWarp * rr * 1.2;
+
+    // Цвет по «температуре» (скорость) и расстоянию до ядра
+    vColor = mix(aColor, vec3(1.0), clamp(aSpeed * 0.7, 0.0, 1.0));
+    vColor = mix(vColor, vec3(0.9, 0.35, 1.0), clamp((aSpeed - 0.55) * 2.0, 0.0, 1.0));
+    vAlpha = (1.0 - aTail * 0.6) * (0.35 + aSpeed * 0.6);
+
+    vec4 mv = modelViewMatrix * vec4(pos, 1.0);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+const VORTEX_FRAG = /* glsl */ `
+  uniform float uOpacity;
+  varying vec3 vColor;
+  varying float vAlpha;
+  void main() {
+    gl_FragColor = vec4(vColor, vAlpha * uOpacity);
+  }
+`;
+
+/** Плотный рой искр на LineSegments (голова+хвост у каждой частицы). */
+export class VortexParticleMaterial extends THREE.ShaderMaterial {
+  constructor() {
+    super({
+      vertexShader: VORTEX_VERT,
+      fragmentShader: VORTEX_FRAG,
+      uniforms: {
+        uTime: { value: 0 },
+        uCursor: { value: new THREE.Vector3(0, 0, 0) },
+        uPull: { value: 0 },
+        uWarp: { value: 0 },
+        uOpacity: { value: 0.7 },
+      },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+  }
+  update(t, cursor, pull, warp) {
+    this.uniforms.uTime.value = t;
+    if (cursor) this.uniforms.uCursor.value.copy(cursor);
+    this.uniforms.uPull.value = pull || 0;
+    this.uniforms.uWarp.value = warp || 0;
+  }
+}
+
+/* ============================================================
+   АККРЕЦИОННЫЙ ДИСК ЧЁРНОЙ ДЫРЫ
+   ============================================================ */
+
+const DISK_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const DISK_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform vec3 uColorA;
+  uniform vec3 uColorB;
+  varying vec2 vUv;
+  void main() {
+    vec2 p = vUv - 0.5;
+    float r = length(p) * 2.0;
+    float ang = atan(p.y, p.x);
+    float band = sin(ang * 6.0 - uTime * 5.0 + r * 9.0);
+    float hot = pow(smoothstep(0.45, 1.0, band * 0.5 + 0.5), 2.0);
+    float rim = 1.0 - smoothstep(0.0, 0.28, r);
+    vec3 col = mix(uColorA, uColorB, r);
+    col += vec3(1.0, 0.85, 0.55) * hot * 1.4;
+    col += vec3(1.0) * rim * 0.7;
+    float a = smoothstep(0.0, 0.12, r) * (1.0 - smoothstep(0.88, 1.0, r));
+    gl_FragColor = vec4(col, a * 0.9);
+  }
+`;
+
+/** Горячий аккреционный диск (RingGeometry, биллбордится к камере). */
+export class BlackHoleDiskMaterial extends THREE.ShaderMaterial {
+  constructor() {
+    super({
+      vertexShader: DISK_VERT,
+      fragmentShader: DISK_FRAG,
+      uniforms: {
+        uTime: { value: 0 },
+        uColorA: { value: new THREE.Color('#ff7a2c') },
+        uColorB: { value: new THREE.Color('#ff2ec4') },
+      },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+  }
+  update(t) { this.uniforms.uTime.value = t; }
+}
+
+/* ============================================================
+   ГОЛОГРАФИЧЕСКИЙ СКАН-СФЕРА (френелевская оболочка)
+   ============================================================ */
+
+const SCAN_VERT = /* glsl */ `
+  varying vec3 vNormal;
+  varying vec3 vView;
+  void main() {
+    vNormal = normalize(normalMatrix * normal);
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vView = normalize(-mv.xyz);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+const SCAN_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform vec3 uColor;
+  uniform float uOpacity;
+  varying vec3 vNormal;
+  varying vec3 vView;
+  void main() {
+    float fres = pow(1.0 - max(dot(normalize(vNormal), normalize(vView)), 0.0), 3.0);
+    float scan = 0.55 + 0.45 * sin(vNormal.y * 22.0 - uTime * 8.0);
+    float a = fres * scan * uOpacity;
+    gl_FragColor = vec4(uColor, a);
+  }
+`;
+
+/** Объёмная сканирующая сфера-оболочка. */
+export class ScanWaveMaterial extends THREE.ShaderMaterial {
+  constructor(color = '#00e5ff') {
+    super({
+      vertexShader: SCAN_VERT,
+      fragmentShader: SCAN_FRAG,
+      uniforms: {
+        uTime: { value: 0 },
+        uColor: { value: new THREE.Color(color) },
+        uOpacity: { value: 1.0 },
+      },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+  }
+  update(t, opacity = 1) {
+    this.uniforms.uTime.value = t;
+    this.uniforms.uOpacity.value = opacity;
+  }
+}
+
+/* ============================================================
+   ПОСТОБРАБОТКА: РАДИАЛЬНОЕ РАЗМЫТИЕ + ГРАВИТАЦИОННАЯ ЛИНЗА
+   (fullscreen-quad шейдеры для ShaderPass)
+   ============================================================ */
+
+export const RadialBlurShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uAmount: { value: 0.0 },
+    uCenter: { value: new THREE.Vector2(0.5, 0.5) },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uAmount;
+    uniform vec2 uCenter;
+    varying vec2 vUv;
+    void main() {
+      vec2 dir = vUv - uCenter;
+      vec3 col = vec3(0.0);
+      float samples = 10.0;
+      for (int i = 0; i < 10; i++) {
+        float f = (float(i) / (samples - 1.0)) * 2.0 - 1.0;
+        vec2 off = dir * f * uAmount;
+        col += texture2D(tDiffuse, vUv + off).rgb;
+      }
+      col /= samples;
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `,
+};
+
+export const GravLensShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uCenter: { value: new THREE.Vector2(0.5, 0.5) },
+    uStrength: { value: 0.0 },
+    uRadius: { value: 0.35 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform vec2 uCenter;
+    uniform float uStrength;
+    uniform float uRadius;
+    varying vec2 vUv;
+    void main() {
+      vec2 d = vUv - uCenter;
+      float r = length(d);
+      float fall = 1.0 - smoothstep(0.0, uRadius, r);
+      vec2 off = d * uStrength * fall;
+      vec3 col = texture2D(tDiffuse, vUv + off).rgb;
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `,
+};

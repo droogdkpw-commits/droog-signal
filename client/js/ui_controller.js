@@ -22,13 +22,18 @@ export class UIController {
       onImpulse: opts.onImpulse,
       onDisassemble: opts.onDisassemble,
       onMode: opts.onMode,
+      onThemeChange: opts.onThemeChange,
+      onScan: opts.onScan,
     };
 
     this.pointer = { x: 0, y: 0, clientX: window.innerWidth / 2, clientY: window.innerHeight / 2 };
+    this.velocity = { x: 0, y: 0 };
     this.lastMoveTime = 0; // performance.now() последнего движения мыши
     this.baseTimeScale = 1;
     this.theme = 'cyberpunk';
     this._bullet = false;
+    this._prevX = 0;
+    this._prevY = 0;
 
     this._bindCursor();
     this._bindHud();
@@ -44,8 +49,12 @@ export class UIController {
     const cur = document.getElementById('cursor');
     const onMove = (e) => {
       const w = window.innerWidth, h = window.innerHeight;
-      this.pointer.x = (e.clientX / w) * 2 - 1;
-      this.pointer.y = 1 - (e.clientY / h) * 2;
+      const nx = (e.clientX / w) * 2 - 1;
+      const ny = 1 - (e.clientY / h) * 2;
+      this.velocity.x = nx - this.pointer.x;
+      this.velocity.y = ny - this.pointer.y;
+      this.pointer.x = nx;
+      this.pointer.y = ny;
       this.pointer.clientX = e.clientX;
       this.pointer.clientY = e.clientY;
       this.lastMoveTime = performance.now();
@@ -76,6 +85,7 @@ export class UIController {
     on('btnAssemble', () => { this.cb.onAssemble?.(); this._pulse('btnAssemble'); });
     on('btnImpulse', () => { this.cb.onImpulse?.(); this._pulse('btnImpulse'); });
     on('btnDisassemble', () => { this.cb.onDisassemble?.(); this._pulse('btnDisassemble'); });
+    on('btnScan', () => { this.cb.onScan?.(); this._pulse('btnScan'); });
   }
 
   _pulse(id) {
@@ -103,17 +113,22 @@ export class UIController {
   /* ---------- темы ---------- */
   _bindThemes() {
     document.querySelectorAll('.theme-btn').forEach((btn) => {
-      btn.addEventListener('click', () => this.setTheme(btn.dataset.theme));
+      btn.addEventListener('click', () => this.setTheme(btn.dataset.theme, true));
     });
   }
 
-  setTheme(name) {
+  setTheme(name, withWarp = false) {
     if (!name) return;
+    if (withWarp && this.theme === name) return;
     this.theme = name;
     document.documentElement.setAttribute('data-theme', name);
     document.querySelectorAll('.theme-btn').forEach((b) => b.classList.toggle('is-active', b.dataset.theme === name));
-    if (this.scene && this.scene.setTheme) this.scene.setTheme(name);
     try { localStorage.setItem('signal-theme', name); } catch (e) { /* noop */ }
+    if (withWarp && this.cb.onThemeChange) {
+      this.cb.onThemeChange(name);
+    } else if (this.scene && this.scene.setTheme) {
+      this.scene.setTheme(name);
+    }
   }
 
   _restoreTheme() {
@@ -161,6 +176,13 @@ export class UIController {
     document.body.classList.toggle('is-bullet', active);
     const st = document.getElementById('hudState');
     if (st) st.textContent = active ? 'BULLET TIME // 0.015x' : 'REALTIME // 1.00x';
+  }
+
+  /** Индикатор чёрной дыры (зажатие ЛКМ). */
+  setBlackHole(active) {
+    document.body.classList.toggle('is-blackhole', active);
+    const st = document.getElementById('hudState');
+    if (st) st.textContent = active ? 'GRAVITY // COLLAPSE' : 'REALTIME // 1.00x';
   }
 
   setIdleBeats() { /* зарезервировано под будущие индикаторы */ }

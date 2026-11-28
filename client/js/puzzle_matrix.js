@@ -1,4 +1,4 @@
-﻿/* ============================================================
+/* ============================================================
    DROOG.SIGNAL — puzzle_matrix.js
    Интерактивный 3D-пазл «Bullet Time»:
      • 300 объёмных осколков (100 гексов + 100 треугольников +
@@ -21,7 +21,7 @@ import {
 const FALL_TOP = 9.0;
 const FALL_BOTTOM = -7.0;
 const FALL_AREA = 22.0;
-const MANDALA_COUNT = 40;
+const MANDALA_COUNT = 50;
 const RIPPLE_POOL = 24;
 
 export class PuzzleMatrix {
@@ -59,16 +59,19 @@ export class PuzzleMatrix {
 
     defs.forEach((d, typeIdx) => {
       const glass = new THREE.MeshPhysicalMaterial({
-        color: 0xffffff,
-        metalness: 0.38,
-        roughness: 0.16,
+        color: 0x2a2f3a,          // тёмное дымчатое стекло
+        metalness: 0.9,
+        roughness: 0.08,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.08,
+        clearcoatRoughness: 0.05,
+        iridescence: 1.0,         // радужное преломление граней
+        iridescenceIOR: 1.6,
+        iridescenceThicknessRange: [80, 700],
         emissive: 0x00e5ff,
-        emissiveIntensity: 0.55,
-        envMapIntensity: 1.6,
+        emissiveIntensity: 0.12,
+        envMapIntensity: 2.4,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.5,
         side: THREE.DoubleSide,
       });
       const mainMesh = new THREE.InstancedMesh(d.geo, glass, d.count);
@@ -153,6 +156,17 @@ export class PuzzleMatrix {
     this._lastRipple = 0;
     this._armorAngle = 0;
     this._mandalaBuffer = [];
+    this._bhCursor = null;
+    this._bhPull = 0;
+    this._velX = 0;
+    this._velY = 0;
+    this._pointerPrev = { x: 0, y: 0 };
+  }
+
+  /* ---------- чёрная дыра: гравитационный коллапс ---------- */
+  setBlackHole(cursor, pull) {
+    this._bhCursor = cursor;
+    this._bhPull = pull;
   }
 
   /* ---------- тема ---------- */
@@ -165,11 +179,6 @@ export class PuzzleMatrix {
       t.glass.emissive.set(accent3);
       t.outlineMat.color.set(accent);
     });
-    this.items.forEach((it, i) => {
-      it.color.set(pal[i % pal.length]);
-      it.main.setColorAt(it.inst, it.color);
-    });
-    this.types.forEach((t) => { if (t.mainMesh.instanceColor) t.mainMesh.instanceColor.needsUpdate = true; });
     this._ripples.forEach((r) => r.mesh.material.color.set(accent));
   }
 
@@ -181,8 +190,8 @@ export class PuzzleMatrix {
     const overdrive = mode === 'overdrive';
     this.types.forEach((t) => {
       t.mainMesh.visible = !wire;
-      t.glass.opacity = xray ? 0.26 : (overdrive ? 0.82 : 0.72);
-      t.glass.emissiveIntensity = overdrive ? 1.05 : (xray ? 0.9 : 0.55);
+      t.glass.opacity = xray ? 0.18 : (overdrive ? 0.62 : 0.5);
+      t.glass.emissiveIntensity = overdrive ? 0.9 : (xray ? 0.4 : 0.12);
       t.glass.wireframe = false;
       t.outlineMat.opacity = wire ? 0.95 : (xray ? 0.75 : 0.5);
       t.outlineMat.color.set(overdrive ? 0xffffff : (xray ? 0x7b5cff : 0x00e5ff));
@@ -253,6 +262,11 @@ export class PuzzleMatrix {
   /* ---------- главный апдейт ---------- */
   update(dt, time, pointer) {
     this._pointer = pointer;
+    this._velX = pointer.x - this._pointerPrev.x;
+    this._velY = pointer.y - this._pointerPrev.y;
+    this._pointerPrev.x = pointer.x;
+    this._pointerPrev.y = pointer.y;
+
     const ts = Math.max(0.0, this.timeScale);
     const slow = ts < 0.16;
     const cursor = this._cursorWorld(this.camera);
@@ -295,12 +309,16 @@ export class PuzzleMatrix {
         it.rot.z += dt * it.spin.z * 0.5;
         it.mandala = false;
       } else if (slow && this._mandalaBuffer.includes(i)) {
-        // --- мандала у курсора ---
+        // --- мандала у курсора, вытянута вдоль направления движения ---
         const k = this._mandalaBuffer.indexOf(i);
-        const a = (k / MANDALA_COUNT) * Math.PI * 2 + this._armorAngle * 1.8;
-        const ring = 1.0 + (k % 4) * 0.24;
-        const mx = cursor.x + Math.cos(a) * ring;
-        const my = cursor.y + Math.sin(a) * ring;
+        const moveAng = Math.atan2(this._velY, this._velX);
+        const ca = Math.cos(moveAng), sa = Math.sin(moveAng);
+        const a = (k / MANDALA_COUNT) * Math.PI * 2 + this._armorAngle * 1.3;
+        const ring = 1.0 + (k % 4) * 0.22;
+        const ex = Math.cos(a) * ring * 1.55;
+        const ey = Math.sin(a) * ring * 0.7;
+        const mx = cursor.x + ex * ca - ey * sa;
+        const my = cursor.y + ex * sa + ey * ca;
         const mz = cursor.z + 0.15 + Math.sin(a * 2.0) * 0.25;
         this._v.set(mx, my, mz);
         it.pos.lerp(this._v, Math.min(1, dt * 6.0));
@@ -332,6 +350,19 @@ export class PuzzleMatrix {
           it.pos.x = (Math.random() - 0.5) * FALL_AREA;
           it.pos.z = (Math.random() - 0.5) * 12 - 2;
         }
+      }
+
+      // Гравитационный коллапс чёрной дыры: спиральная воронка
+      if (this._bhPull > 0.01 && this._bhCursor) {
+        const bx = this._bhCursor.x - it.pos.x;
+        const by = this._bhCursor.y - it.pos.y;
+        const bz = this._bhCursor.z - it.pos.z;
+        const bd2 = bx * bx + by * by + bz * bz;
+        const bf = 1 / (1 + bd2 * 0.25);
+        const bk = this._bhPull * bf * Math.min(1, dt * 9);
+        it.pos.x += bx * bk * 6 - bz * bf * this._bhPull * Math.min(1, dt * 9) * 3;
+        it.pos.z += bz * bk * 6 + bx * bf * this._bhPull * Math.min(1, dt * 9) * 3;
+        it.pos.y += by * bk * 6;
       }
 
       // --- запись матриц ---

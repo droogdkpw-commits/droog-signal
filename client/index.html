@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ru" data-theme="cyberpunk">
 <head>
 <meta charset="UTF-8">
@@ -100,18 +100,20 @@
 </header>
 
 <main class="hero">
-  <div class="hero__kicker reveal" style="--d:.05s">ЦИФРОВОЙ СИГНАЛ / WEBGL / GLSL / 60 FPS</div>
-  <h1 class="hero__title reveal" style="--d:.15s">
-    <span class="line">МЫ ПРЕВРАЩАЕМ</span>
-    <span class="line"><em>ДАННЫЕ</em> В <b>СИГНАЛ</b></span>
-  </h1>
-  <p class="hero__sub reveal" style="--d:.28s">
-    Живая 3D-вселенная: ядро сингулярности, матричный дождь, 300 осколков
-    в «Bullet Time». Двигайте курсором — время замирает. Клик — ударная волна.
-  </p>
-  <div class="hero__actions reveal" style="--d:.4s">
-    <a class="btn btn--solid" href="https://droogdkpw-commits.github.io/my-portfolio/" target="_blank" rel="noopener"><span>Смотреть портфолио</span><i>↗</i></a>
-    <a class="btn btn--ghost" href="https://github.com/droogdkpw-commits" target="_blank" rel="noopener"><span>GitHub</span><i>→</i></a>
+  <div class="glass-card reveal" style="--d:.05s">
+    <div class="hero__kicker">ЦИФРОВОЙ СИГНАЛ / WEBGL / GLSL / 60 FPS</div>
+    <h1 class="hero__title">
+      <span class="line">МЫ ПРЕВРАЩАЕМ</span>
+      <span class="line"><em>ДАННЫЕ</em> В <b>СИГНАЛ</b></span>
+    </h1>
+    <p class="hero__sub">
+      Живая 3D-вселенная: ядро сингулярности, матричный дождь, 300 осколков
+      в «Bullet Time». Двигайте курсором — время замирает. Зажмите ЛКМ — чёрная дыра.
+    </p>
+    <div class="hero__actions">
+      <a class="btn btn--solid" href="https://droogdkpw-commits.github.io/my-portfolio/" target="_blank" rel="noopener"><span>Смотреть портфолио</span><i>↗</i></a>
+      <a class="btn btn--ghost" href="https://github.com/droogdkpw-commits" target="_blank" rel="noopener"><span>GitHub</span><i>→</i></a>
+    </div>
   </div>
   <div class="hero__stats reveal" style="--d:.52s">
     <div class="stat"><b id="fps">60</b><span>FPS</span></div>
@@ -120,6 +122,32 @@
     <div class="stat"><b>3</b><span>темы</span></div>
   </div>
 </main>
+
+<!-- Кинематографический скролл: 3 витрины услуг -->
+<section class="showcase" id="s1" aria-label="WEBGL и 3D-движки">
+  <div class="showcase__num">01</div>
+  <div class="showcase__card">
+    <h2 class="showcase__title">WEBGL & 3D-ДВИЖКИ</h2>
+    <p class="showcase__text">Иммерсивные 3D-миры, кастомные GLSL-шейдеры, физика частиц и интерактивные сцены, которые продают ваш продукт с первого кадра.</p>
+    <a class="showcase__btn" href="https://droogdkpw-commits.github.io/my-portfolio/" target="_blank" rel="noopener">ЗАПУСТИТЬ ПРОЕКТ →</a>
+  </div>
+</section>
+<section class="showcase" id="s2" aria-label="AI-агенты и автоматизация">
+  <div class="showcase__num">02</div>
+  <div class="showcase__card">
+    <h2 class="showcase__title">AI-АГЕНТЫ И АВТОМАТИЗАЦИЯ</h2>
+    <p class="showcase__text">Автономные агенты, интеграции, пайплайны обработки данных и голосовые/чат-боты, работающие 24/7 без участия человека.</p>
+    <a class="showcase__btn" href="https://droogdkpw-commits.github.io/my-portfolio/" target="_blank" rel="noopener">ЗАПУСТИТЬ ПРОЕКТ →</a>
+  </div>
+</section>
+<section class="showcase" id="s3" aria-label="Эксклюзивные сайты под ключ">
+  <div class="showcase__num">03</div>
+  <div class="showcase__card">
+    <h2 class="showcase__title">ЭКСКЛЮЗИВНЫЕ САЙТЫ ПОД КЛЮЧ</h2>
+    <p class="showcase__text">Дизайн-код уровня AAA, лендинги и e-commerce с фирменной кибер-эстетикой, адаптивом и максимальной конверсией.</p>
+    <a class="showcase__btn" href="https://droogdkpw-commits.github.io/my-portfolio/" target="_blank" rel="noopener">ЗАПУСТИТЬ ПРОЕКТ →</a>
+  </div>
+</section>
 
 <!-- HUD-контроллер -->
 <div class="hud" id="hud">
@@ -139,6 +167,9 @@
     <button class="mode-btn" data-mode="wire">Wire</button>
     <button class="mode-btn" data-mode="xray">X-Ray</button>
     <button class="mode-btn mode-btn--od" data-mode="overdrive">Overdrive</button>
+  </div>
+  <div class="hud__row">
+    <button id="btnScan" class="hud-btn hud-btn--scan">СКАН ПРОСТРАНСТВА</button>
   </div>
   <div class="hud__row hud__row--slider">
     <span class="hud__label">ВРЕМЯ</span>

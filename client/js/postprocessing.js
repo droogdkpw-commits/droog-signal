@@ -2,14 +2,16 @@
    DROOG.SIGNAL — postprocessing.js
    Безопасная постобработка:
      • RenderPass → UnrealBloomPass (неоновое свечение) →
-       ChromaticAberration (RGB-расщепление) → OutputPass
-       (ACES-тонмаппинг + корректный sRGB);
+       GravitationalLens (линза чёрной дыры) →
+       ChromaticAberration (RGB-расщепление) →
+       RadialBlur (гиперпрыжок) → OutputPass (ACES + sRGB);
      • ВСЁ обёрнуто в try/catch. Если addons не загрузились
-       (CDN/importmap/шейдеры) — сцена мгновенно рендерится
-       стандартным renderer.render(scene, camera), без чёрного экрана.
+       (CDN/importmap/шейдеры) — сцена рендерится стандартным
+       renderer.render(scene, camera), без чёрного экрана.
    ============================================================ */
 
 import * as THREE from 'three';
+import { RadialBlurShader, GravLensShader } from './shader_engine.js';
 
 /* Хроматическая аберрация: сдвиг R/B каналов к краям кадра */
 const ChromaticAberrationShader = {
@@ -47,6 +49,9 @@ const ChromaticAberrationShader = {
 export function setupPostprocessing(renderer, scene, camera) {
   let composer = null;
   let bloomPass = null;
+  let chromaUniforms = ChromaticAberrationShader.uniforms;
+  let lensUniforms = GravLensShader.uniforms;
+  let radialUniforms = RadialBlurShader.uniforms;
   let healthy = true;
 
   const api = {
@@ -70,6 +75,20 @@ export function setupPostprocessing(renderer, scene, camera) {
     },
     setBloomThreshold(v) {
       if (bloomPass) bloomPass.threshold = v;
+    },
+
+    /** Радиальное размытие (гиперпрыжок) 0..~0.6 */
+    setRadialBlur(amount) {
+      radialUniforms.uAmount.value = Math.max(0, amount || 0);
+    },
+    /** Хроматическая аберрация (по умолчанию 0.0018) */
+    setChroma(amount) {
+      chromaUniforms.uAmount.value = amount;
+    },
+    /** Гравитационная линза чёрной дыры: strength 0..1, center в UV */
+    setLens(strength, u, v) {
+      lensUniforms.uStrength.value = Math.max(0, strength || 0);
+      if (typeof u === 'number') lensUniforms.uCenter.value.set(u, v);
     },
 
     render() {
@@ -132,8 +151,15 @@ export function setupPostprocessing(renderer, scene, camera) {
       );
       c.addPass(bloom);
 
+      // Линза чёрной дыры
+      const lens = new ShaderPass(GravLensShader);
+      safeAdd(c, lens);
+
       const chroma = new ShaderPass(ChromaticAberrationShader);
-      chronaSafeAdd(c, chroma);
+      safeAdd(c, chroma);
+
+      const radial = new ShaderPass(RadialBlurShader);
+      safeAdd(c, radial);
 
       const output = new OutputPass();
       c.addPass(output);
@@ -159,10 +185,10 @@ export function setupPostprocessing(renderer, scene, camera) {
   return api;
 }
 
-function chronaSafeAdd(composer, pass) {
+function safeAdd(composer, pass) {
   try {
     composer.addPass(pass);
   } catch (e) {
-    /* хроматическая аберрация необязательна */
+    /* необязательный пасс */
   }
 }

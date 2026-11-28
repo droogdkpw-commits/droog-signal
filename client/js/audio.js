@@ -16,6 +16,7 @@ export class SignalAudio {
     this._bass = 0;
     this._freq = null;
     this._volume = 0.32;
+    this._bhHum = null;
   }
 
   /** Плавно включает/выключает эмбиент. Возвращает новое состояние. */
@@ -220,5 +221,98 @@ export class SignalAudio {
     const data = buf.getChannelData(0);
     for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
     return buf;
+  }
+
+  /* ---------- ОДНОРАЗОВЫЕ SFX (работают и без включённого эмбиента) ---------- */
+
+  _ensureCtx() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (!this.ctx) this.ctx = new AC();
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    return this.ctx;
+  }
+
+  /** Ударный импульс (клик/взрыв сверхновой). */
+  impulse(freq = 120, dur = 0.3, gain = 0.5) {
+    const ctx = this._ensureCtx();
+    if (!ctx) return;
+    try {
+      const t0 = ctx.currentTime;
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(freq, t0);
+      o.frequency.exponentialRampToValueAtTime(Math.max(20, freq * 0.25), t0 + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(gain, t0);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      o.connect(g);
+      g.connect(ctx.destination);
+      o.start(t0);
+      o.stop(t0 + dur);
+    } catch (e) { /* noop */ }
+  }
+
+  /** Гул чёрной дыры (пока зажата ЛКМ). */
+  startBlackHoleHum() {
+    const ctx = this._ensureCtx();
+    if (!ctx || this._bhHum) return;
+    try {
+      const t0 = ctx.currentTime;
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = 55;
+      const o2 = ctx.createOscillator();
+      o2.type = 'sine';
+      o2.frequency.value = 28;
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = 220;
+      f.Q.value = 6;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.22, t0 + 0.15);
+      o.connect(f);
+      o2.connect(f);
+      f.connect(g);
+      g.connect(ctx.destination);
+      o.start();
+      o2.start();
+      this._bhHum = { o, o2, g };
+    } catch (e) { /* noop */ }
+  }
+
+  stopBlackHoleHum() {
+    if (!this._bhHum || !this.ctx) return;
+    const h = this._bhHum;
+    this._bhHum = null;
+    try {
+      const t = this.ctx.currentTime;
+      h.g.gain.cancelScheduledValues(t);
+      h.g.gain.setValueAtTime(h.g.gain.value, t);
+      h.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
+      setTimeout(() => { try { h.o.stop(); h.o2.stop(); } catch (e) { /* noop */ } }, 300);
+    } catch (e) { /* noop */ }
+  }
+
+  /** Космический свист гиперпрыжка смены темы. */
+  hyperspace() {
+    const ctx = this._ensureCtx();
+    if (!ctx) return;
+    try {
+      const t0 = ctx.currentTime;
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(300, t0);
+      o.frequency.exponentialRampToValueAtTime(2600, t0 + 0.6);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.16, t0 + 0.2);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.7);
+      o.connect(g);
+      g.connect(ctx.destination);
+      o.start(t0);
+      o.stop(t0 + 0.75);
+    } catch (e) { /* noop */ }
   }
 }

@@ -225,6 +225,11 @@ export function createBackground(scene) {
         sp.material.opacity = sp.userData.baseOpacity * k;
       });
     },
+    setWarp(k) {
+      matrixMat.setWarp(k);
+      threadMat.setWarp(k);
+      dustMat.setWarp(k);
+    },
     update(dt, time, pointer, cursorXZ) {
       state.time = time;
       matrixMat.update(time, pointer);

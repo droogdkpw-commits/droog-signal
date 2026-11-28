@@ -1,4 +1,4 @@
-﻿/* ============================================================
+/* ============================================================
    DROOG.SIGNAL — scene.js
    Сборка всей 3D-вселенной:
      • глубокий кибер-космос (см. background.js);
@@ -16,6 +16,7 @@ import { PlasmaMaterial } from './shader_engine.js';
 import { createBackground } from './background.js';
 import { PuzzleMatrix } from './puzzle_matrix.js';
 import { setupPostprocessing } from './postprocessing.js';
+import { VortexField, BlackHole, ScanWave } from './effects.js';
 
 /* ---------- Палитры тем ---------- */
 export const THEMES = {
@@ -345,6 +346,25 @@ export function initScene() {
   puzzle.camera = camera;
   scene.add(puzzle.group);
 
+  /* ---------- GPU-ЭФФЕКТЫ: вихрь, чёрная дыра, скан ---------- */
+  const vortex = new VortexField(scene);
+  const blackHole = new BlackHole(scene);
+  const scan = new ScanWave(scene);
+
+  /* ---------- СПЛАЙН-ТРАЕКТОРИЯ КАМЕРЫ ДЛЯ СКРОЛЛА ---------- */
+  const scrollCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.4, 8.6),
+    new THREE.Vector3(1.4, 0.7, 6.2),
+    new THREE.Vector3(0, 0.0, 3.2),
+    new THREE.Vector3(0, 0.0, 0.7),
+  ]);
+  const scrollLookCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, 0, -2),
+  ]);
+
   /* ---------- ЭКСПЛОЗИЯ / МЕТКИ ---------- */
   const labelGroup = new THREE.Group();
   scene.add(labelGroup);
@@ -415,13 +435,22 @@ export function initScene() {
     audioBass: 0,
     ringPulse: 0,
     hover: 0,
+    modeFactor: 1,
+    warp: 0,
+    scroll: 0,
+    scrollTarget: 0,
+    blackHolePull: 0,
   };
+  const BASE_FOV = 55;
   const arcTime = { value: 0 };
+  const _lookTarget = new THREE.Vector3();
+  const _cursorWorld = new THREE.Vector3();
 
   /* ---------- API ---------- */
   const api = {
     renderer, scene, camera, artifact, core, coreWire, plasmaMat,
     rings, droneMesh, puzzle, post, background, state,
+    vortex, blackHole, scan, scrollCurve,
 
     /* --- тема --- */
     setTheme(name) {
@@ -517,6 +546,84 @@ export function initScene() {
 
     addShake(k) { state.shake = Math.min(1.6, state.shake + k); },
 
+    /* --- FOV --- */
+    setFov(f) {
+      camera.fov = f;
+      camera.updateProjectionMatrix();
+    },
+
+    /* --- сверхновая: вспышка + блум + тряска --- */
+    supernova() {
+      state.flash = 1.0;
+      state.shake = Math.min(1.8, state.shake + 0.9);
+      state.ringPulse = 1.0;
+      if (post.setBloomStrength) post.setBloomStrength(1.7);
+      if (post.setBloomRadius) post.setBloomRadius(0.8);
+      setTimeout(() => {
+        if (post.setBloomStrength) post.setBloomStrength(state.overdrive ? 1.05 : 0.5);
+        if (post.setBloomRadius) post.setBloomRadius(state.overdrive ? 0.55 : 0.42);
+      }, 460);
+    },
+
+    /* --- гиперпрыжок при смене темы --- */
+    warpTransition(nextTheme) {
+      const gsapLib = window.gsap;
+      state.warp = 1;
+      this.supernova();
+      if (post.setRadialBlur) post.setRadialBlur(0.6);
+      if (post.setChroma) post.setChroma(0.014);
+      background.setWarp(1);
+
+      const swap = () => { if (nextTheme) this.setTheme(nextTheme); };
+      const done = () => {
+        state.warp = 0;
+        if (post.setRadialBlur) post.setRadialBlur(0);
+        if (post.setChroma) post.setChroma(0.0018);
+        background.setWarp(0);
+      };
+
+      if (gsapLib) {
+        try {
+          gsapLib.killTweensOf(camera);
+          const tl = gsapLib.timeline();
+          tl.to(camera, { fov: 118, duration: 0.34, ease: 'power2.in', onUpdate: () => camera.updateProjectionMatrix() })
+            .add(swap, 0.28)
+            .to(camera, { fov: BASE_FOV, duration: 0.52, ease: 'power3.out', onUpdate: () => camera.updateProjectionMatrix(), onComplete: done }, 0.34);
+        } catch (e) {
+          this.setFov(118); swap(); setTimeout(() => { this.setFov(BASE_FOV); done(); }, 340);
+        }
+      } else {
+        this.setFov(118); swap(); setTimeout(() => { this.setFov(BASE_FOV); done(); }, 340);
+      }
+    },
+
+    /* --- чёрная дыра по зажатию ЛКМ --- */
+    setBlackHole(p) {
+      if (!blackHole.active) blackHole.show(p || new THREE.Vector3(0, 0, 0));
+      else blackHole.position.copy(p || blackHole.position);
+      state.blackHolePull = 1.0;
+    },
+
+    releaseBlackHole() {
+      if (!blackHole.active) return;
+      blackHole.hide();
+      state.blackHolePull = 0;
+      // Сверхновая: разлёт всего + замедление времени
+      this.supernova();
+      puzzle.impulse();
+      if (post.setLens) post.setLens(0);
+    },
+
+    /* --- лазерный скан пространства --- */
+    triggerScan() {
+      scan.trigger(new THREE.Vector3(0, 0, 0), state.theme.accent3 || '#00e5ff');
+      state.ringPulse = Math.max(state.ringPulse, 0.4);
+    },
+
+    setScroll(p) {
+      state.scrollTarget = Math.max(0, Math.min(1, p));
+    },
+
     /** Экранные NDC-координаты → точка на плоскости z = 0. */
     pointerToWorld(nx, ny) {
       const rc = new THREE.Raycaster();
@@ -530,6 +637,29 @@ export function initScene() {
     update(dt, pointer, time, timeScale = 1) {
       state.time = time;
       const t = time;
+
+      // Плавное сглаживание скролла
+      state.scroll += (state.scrollTarget - state.scroll) * Math.min(1, dt * 4);
+
+      // Мировой курсор (для вихря/чёрной дыры/пазла)
+      _cursorWorld.copy(this.pointerToWorld(pointer.x, pointer.y));
+      if (blackHole.active) blackHole.position.copy(_cursorWorld);
+
+      // GPU-эффекты
+      vortex.update(t, _cursorWorld, state.blackHolePull, state.warp);
+      blackHole.update(t, camera, dt, state.blackHolePull);
+      scan.update(t, dt);
+      puzzle.setBlackHole(_cursorWorld, state.blackHolePull);
+      background.setWarp(state.warp);
+
+      // Гравитационная линза чёрной дыры в постобработке
+      if (post.setLens) {
+        if (blackHole.active) {
+          post.setLens(0.85 * state.blackHolePull, pointer.x * 0.5 + 0.5, pointer.y * 0.5 + 0.5);
+        } else {
+          post.setLens(0);
+        }
+      }
 
       // Плавное сглаживание explode
       state.explode += (state.explodeTarget - state.explode) * Math.min(1, dt * 3);
@@ -593,6 +723,20 @@ export function initScene() {
         const y = Math.sin(d.ang) * rad * sinT * 0.5 + d.yOffset;
         const z = zz * cosT;
         d.pos.set(x, y, z);
+
+        // Гравитационное притяжение чёрной дыры + спиральное закручивание
+        if (blackHole.active && state.blackHolePull > 0.01) {
+          const bx = blackHole.position.x - d.pos.x;
+          const by = blackHole.position.y - d.pos.y;
+          const bz = blackHole.position.z - d.pos.z;
+          const bd2 = bx * bx + by * by + bz * bz;
+          const bf = 1 / (1 + bd2 * 0.3);
+          const bk = state.blackHolePull * bf * Math.min(1, dt * 8);
+          d.pos.x += bx * bk * 6 - bz * bf * state.blackHolePull * Math.min(1, dt * 8) * 3;
+          d.pos.z += bz * bk * 6 + bx * bf * state.blackHolePull * Math.min(1, dt * 8) * 3;
+          d.pos.y += by * bk * 6;
+        }
+
         d.spinX += dt * d.spinSpeed * orbitK;
         d.spinY += dt * d.spinSpeed * 0.7 * orbitK;
         droneDummy.position.copy(d.pos);
@@ -642,15 +786,29 @@ export function initScene() {
       const labelOpacity = Math.max(0, Math.min(1, (ex - 0.15) / 0.5));
       labels.forEach((l) => { l.sp.material.opacity = labelOpacity * 0.9; l.sp.visible = labelOpacity > 0.01; });
 
-      // Камера: параллакс + тряска
+      // Камера: параллакс + скролл-сплайн + тряска
       state.shake *= Math.max(0, 1 - dt * 3.0);
       const shake = state.shake;
-      const camTargetX = pointer.x * 1.15 + (Math.random() - 0.5) * shake * 0.5;
-      const camTargetY = 0.4 - pointer.y * 0.8 + (Math.random() - 0.5) * shake * 0.5;
-      camera.position.x += (camTargetX - camera.position.x) * Math.min(1, dt * 4);
-      camera.position.y += (camTargetY - camera.position.y) * Math.min(1, dt * 4);
-      camera.position.z += (8.6 - ex * 0.8 - camera.position.z) * Math.min(1, dt * 2);
-      camera.lookAt(0, 0, 0);
+      const sp = state.scroll;
+      const idleX = pointer.x * 1.15 + (Math.random() - 0.5) * shake * 0.5;
+      const idleY = 0.4 - pointer.y * 0.8 + (Math.random() - 0.5) * shake * 0.5;
+      const idleZ = 8.6 - ex * 0.8;
+      let camX = idleX;
+      let camY = idleY;
+      let camZ = idleZ;
+      _lookTarget.set(0, 0, 0);
+      if (sp > 0.001) {
+        const p = scrollCurve.getPoint(sp);
+        const lp = scrollLookCurve.getPoint(sp);
+        camX = idleX * (1 - sp) + p.x * sp;
+        camY = idleY * (1 - sp) + p.y * sp;
+        camZ = idleZ * (1 - sp) + p.z * sp;
+        _lookTarget.set(lp.x, lp.y, lp.z);
+      }
+      camera.position.x += (camX - camera.position.x) * Math.min(1, dt * 5);
+      camera.position.y += (camY - camera.position.y) * Math.min(1, dt * 5);
+      camera.position.z += (camZ - camera.position.z) * Math.min(1, dt * 3);
+      camera.lookAt(_lookTarget);
 
       // Фон
       background.update(dt, t, pointer, { x: pointer.x * 8, z: pointer.y * 8 });
