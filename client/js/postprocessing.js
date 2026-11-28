@@ -1,4 +1,4 @@
-﻿/* ============================================================
+/* ============================================================
    DROOG.SIGNAL — postprocessing.js
    Безопасная постобработка:
      • RenderPass → UnrealBloomPass (неоновое свечение) →
@@ -93,13 +93,27 @@ export function setupPostprocessing(renderer, scene, camera) {
   // Асинхронная загрузка addons из CDN (через importmap) + дымовой рендер в try/catch
   (async () => {
     try {
-      const [effectComposerMod, renderPassMod, bloomMod, shaderPassMod, outputMod] = await Promise.all([
-        import('three/addons/postprocessing/EffectComposer.js'),
-        import('three/addons/postprocessing/RenderPass.js'),
-        import('three/addons/postprocessing/UnrealBloomPass.js'),
-        import('three/addons/postprocessing/ShaderPass.js'),
-        import('three/addons/postprocessing/OutputPass.js'),
-      ]);
+      let mods = null;
+      let lastErr = null;
+      // 2 попытки: кратковременные сбои CDN не должны отключать Bloom
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          mods = await Promise.all([
+            import('three/addons/postprocessing/EffectComposer.js'),
+            import('three/addons/postprocessing/RenderPass.js'),
+            import('three/addons/postprocessing/UnrealBloomPass.js'),
+            import('three/addons/postprocessing/ShaderPass.js'),
+            import('three/addons/postprocessing/OutputPass.js'),
+          ]);
+          break;
+        } catch (e) {
+          lastErr = e;
+          if (attempt === 0) await new Promise((r) => setTimeout(r, 1200));
+        }
+      }
+      if (!mods) throw lastErr;
+
+      const [effectComposerMod, renderPassMod, bloomMod, shaderPassMod, outputMod] = mods;
 
       const EffectComposer = effectComposerMod.EffectComposer;
       const RenderPass = renderPassMod.RenderPass;

@@ -125,6 +125,9 @@ if (scene) {
 function markReady() {
   const loader = document.getElementById('bootLoader');
   if (loader) loader.classList.add('is-hidden');
+  // Гасим ложный boot-error, если сцена всё-таки стартовала (медленный CDN)
+  const err = document.getElementById('bootError');
+  if (err) err.classList.remove('is-visible');
   document.body.classList.add('is-ready');
   window.__SIGNAL_READY__ = true;
 }
