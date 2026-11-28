@@ -2,27 +2,64 @@
 <html lang="ru" data-theme="cyberpunk">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="theme-color" content="#05060f">
-<meta name="description" content="DROOG.SIGNAL — интерактивная 3D-презентация: плазменное ядро, гироскопические кольца, Bullet Time пазл, Bloom, три темы.">
-<title>DROOG.SIGNAL — интерактивная 3D-презентация</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2305060f'/%3E%3Cpath d='M16 20h20c9 0 14 4 14 10s-5 10-14 10H16V20zm8 7v6h10c4 0 7-1 7-3s-3-3-7-3H24z' fill='%2300ff9d'/%3E%3C/svg%3E">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#03040c">
+<meta name="description" content="DROOG.SIGNAL — интерактивная 3D-вселенная: ядро сингулярности, матричный дождь, Bullet Time пазл из 300 осколков, Bloom, 4 режима рендера, 3 темы, Web Audio.">
+<title>DROOG.SIGNAL — интерактивная 3D-вселенная</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2303040c'/%3E%3Cpath d='M16 20h20c9 0 14 4 14 10s-5 10-14 10H16V20zm8 7v6h10c4 0 7-1 7-3s-3-3-7-3H24z' fill='%2300ff9d'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;700&family=Unbounded:wght@300;400;600;800&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
-<!-- Three.js (ESM) -->
+
+<!-- ============================================================
+     THREE.JS — ЯВНЫЙ IMPORTMAP (unpkg, пиннинг версии).
+     Альтернатива при проблемах с unpkg — esm.sh:
+       "three": "https://esm.sh/three@0.161.0",
+       "three/addons/": "https://esm.sh/three@0.161.0/examples/jsm/"
+     ============================================================ -->
 <script type="importmap">
 {
   "imports": {
-    "three": "https://cdn.jsdelivr.net/npm/three@0.161.0/build/three.module.js",
-    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.161.0/examples/jsm/"
+    "three": "https://unpkg.com/three@0.161.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.161.0/examples/jsm/"
   }
 }
 </script>
-<!-- GSAP + ScrollTrigger -->
-<script defer src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollTrigger.min.js"></script>
+
+<!-- GSAP + ScrollTrigger (необязательно: код имеет фолбэк без них) -->
+<script defer src="https://unpkg.com/gsap@3.12.5/dist/gsap.min.js"></script>
+<script defer src="https://unpkg.com/gsap@3.12.5/dist/ScrollTrigger.min.js"></script>
+
 <link rel="stylesheet" href="css/style.css">
+
+<!-- Ранний перехват ошибок загрузки: показываем причину вместо пустого экрана -->
+<script>
+(function () {
+  function showBootError(msg) {
+    var b = document.getElementById('bootError');
+    if (!b) return;
+    b.classList.add('is-visible');
+    var m = b.querySelector('.boot-error__msg');
+    if (m) m.textContent = msg;
+  }
+  window.addEventListener('error', function (e) {
+    if (window.__SIGNAL_READY__) return;
+    var msg = (e && e.message) ? e.message : 'Ошибка загрузки ресурса';
+    if (e && e.filename) msg += '  @ ' + String(e.filename).split('/').pop();
+    showBootError(msg);
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    if (window.__SIGNAL_READY__) return;
+    var r = e && e.reason;
+    showBootError((r && (r.message || String(r))) || 'Promise rejection');
+  });
+  window.setTimeout(function () {
+    if (!window.__SIGNAL_READY__) {
+      showBootError('Сцена не стартовала за 9 c — вероятно, не загрузился importmap/three с CDN. Проверьте сеть.');
+    }
+  }, 9000);
+})();
+</script>
 </head>
 <body>
 
@@ -31,6 +68,27 @@
 <div class="scanline" aria-hidden="true"></div>
 <div class="vignette" aria-hidden="true"></div>
 <div class="cursor" id="cursor" aria-hidden="true"><i></i></div>
+
+<!-- Загрузочный сплэш -->
+<div class="boot" id="bootLoader" aria-hidden="true">
+  <div class="boot__brand">DROOG<span>.SIGNAL</span></div>
+  <div class="boot__bar"><i></i></div>
+  <div class="boot__txt">ИНИЦИАЛИЗАЦИЯ ПЛАЗМЕННОГО ЯДРА…</div>
+</div>
+
+<!-- Фатальный оверлей: вместо чёрного экрана объясняем причину -->
+<div class="boot-error" id="bootError" role="alert">
+  <div class="boot-error__box">
+    <div class="boot-error__title">SIGNAL LOST // СБОЙ ИНИЦИАЛИЗАЦИИ</div>
+    <div class="boot-error__msg">Неизвестная ошибка</div>
+    <div class="boot-error__hint">
+      Проверьте, что браузер поддерживает WebGL2. Причина обычно в блокировке CDN
+      (unpkg.com) или в ошибке shader-компиляции — код автоматически переключается
+      на стандартный renderer.render, но если контекст WebGL недоступен, сцена не стартует.
+    </div>
+    <button class="boot-error__btn" onclick="location.reload()">ПЕРЕЗАГРУЗИТЬ</button>
+  </div>
+</div>
 
 <header class="hdr">
   <a class="hdr__logo" href="#">DROOG<em>.SIGNAL</em></a>
@@ -42,30 +100,34 @@
 </header>
 
 <main class="hero">
-  <div class="hero__kicker reveal">ЦИФРОВОЙ СИГНАЛ / WEBGL / GLSL / 60 FPS</div>
-  <h1 class="hero__title reveal">
+  <div class="hero__kicker reveal" style="--d:.05s">ЦИФРОВОЙ СИГНАЛ / WEBGL / GLSL / 60 FPS</div>
+  <h1 class="hero__title reveal" style="--d:.15s">
     <span class="line">МЫ ПРЕВРАЩАЕМ</span>
     <span class="line"><em>ДАННЫЕ</em> В <b>СИГНАЛ</b></span>
   </h1>
-  <p class="hero__sub reveal">
-    Двигайте курсором — артефакт реагирует, а падающий пазл входит в «Bullet Time».
-    Крутите страницу — камера облетит модель и разберёт её на слои.
+  <p class="hero__sub reveal" style="--d:.28s">
+    Живая 3D-вселенная: ядро сингулярности, матричный дождь, 300 осколков
+    в «Bullet Time». Двигайте курсором — время замирает. Клик — ударная волна.
   </p>
-  <div class="hero__actions reveal">
+  <div class="hero__actions reveal" style="--d:.4s">
     <a class="btn btn--solid" href="https://droogdkpw-commits.github.io/my-portfolio/" target="_blank" rel="noopener"><span>Смотреть портфолио</span><i>↗</i></a>
     <a class="btn btn--ghost" href="https://github.com/droogdkpw-commits" target="_blank" rel="noopener"><span>GitHub</span><i>→</i></a>
   </div>
-  <div class="hero__stats reveal">
+  <div class="hero__stats reveal" style="--d:.52s">
     <div class="stat"><b id="fps">60</b><span>FPS</span></div>
-    <div class="stat"><b id="particles">220</b><span>осколков</span></div>
+    <div class="stat"><b id="particles">300</b><span>осколков</span></div>
+    <div class="stat"><b>5</b><span>колец ядра</span></div>
     <div class="stat"><b>3</b><span>темы</span></div>
-    <div class="stat"><b>4</b><span>слоя артефакта</span></div>
   </div>
 </main>
 
 <!-- HUD-контроллер -->
 <div class="hud" id="hud">
-  <div class="hud__head">DROOG.SIGNAL // CONTROL</div>
+  <div class="hud__head">
+    <span class="hud__dot"></span>
+    <span>DROOG.SIGNAL // CONTROL</span>
+    <span class="hud__state" id="hudState">REALTIME // 1.00x</span>
+  </div>
   <div class="hud__row">
     <button id="btnAssemble" class="hud-btn">СОБРАТЬ ПАЗЛ</button>
     <button id="btnImpulse" class="hud-btn hud-btn--accent">ИМПУЛЬС</button>
@@ -74,13 +136,18 @@
   <div class="hud__row">
     <span class="hud__label">РЕЖИМ</span>
     <button class="mode-btn is-active" data-mode="solid">Solid</button>
-    <button class="mode-btn" data-mode="wireframe">Wire</button>
+    <button class="mode-btn" data-mode="wire">Wire</button>
     <button class="mode-btn" data-mode="xray">X-Ray</button>
+    <button class="mode-btn mode-btn--od" data-mode="overdrive">Overdrive</button>
   </div>
   <div class="hud__row hud__row--slider">
     <span class="hud__label">ВРЕМЯ</span>
-    <input type="range" id="timeSlider" min="0" max="1.5" step="0.01" value="1">
+    <input type="range" id="timeSlider" min="0" max="1.5" step="0.01" value="1" aria-label="Скорость времени">
     <span class="hud__val" id="timeVal">1.00</span>
+  </div>
+  <div class="hud__row hud__row--footer">
+    <button id="btnAudio" class="hud-btn hud-btn--audio">AUDIO OFF</button>
+    <span class="hud__hint">A · I · D · 1–4 · M</span>
   </div>
 </div>
 
@@ -92,7 +159,11 @@
 <!-- зона скролла для ScrollTrigger -->
 <div class="scroll-spacer" aria-hidden="true"></div>
 
-<script>window.__SIGNAL_CONFIG__ = { api: "https://localhost:8000" };</script>
+<noscript>
+  <div class="noscript">Для 3D-сцены требуется JavaScript и WebGL2.</div>
+</noscript>
+
+<script>window.__SIGNAL_CONFIG__ = { api: "" };</script>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

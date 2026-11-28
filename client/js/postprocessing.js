@@ -1,31 +1,35 @@
-/* ============================================================
+﻿/* ============================================================
    DROOG.SIGNAL — postprocessing.js
-   Постобработка: UnrealBloom (свечение неона) + хроматическая
-   аберрация (лёгкое RGB-расщепление по краям). Комментарии на русском.
+   Безопасная постобработка:
+     • RenderPass → UnrealBloomPass (неоновое свечение) →
+       ChromaticAberration (RGB-расщепление) → OutputPass
+       (ACES-тонмаппинг + корректный sRGB);
+     • ВСЁ обёрнуто в try/catch. Если addons не загрузились
+       (CDN/importmap/шейдеры) — сцена мгновенно рендерится
+       стандартным renderer.render(scene, camera), без чёрного экрана.
    ============================================================ */
 
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 
 /* Хроматическая аберрация: сдвиг R/B каналов к краям кадра */
 const ChromaticAberrationShader = {
   uniforms: {
     tDiffuse: { value: null },
-    uAmount: { value: 0.0015 },
+    uAmount: { value: 0.0018 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
-    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
   `,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
     uniform float uAmount;
     varying vec2 vUv;
     void main() {
-      vec2 d = (vUv - 0.5);
+      vec2 d = vUv - 0.5;
       float r = length(d);
       vec2 off = d * r * uAmount;
       float cr = texture2D(tDiffuse, vUv + off).r;
@@ -36,26 +40,115 @@ const ChromaticAberrationShader = {
   `,
 };
 
-/** Создаёт постобработку и возвращает { composer, bloomPass, render }. */
+/**
+ * Возвращает контроллер постобработки СРАЗУ (fallback = renderer.render),
+ * а через async-инициализацию поднимает EffectComposer, если всё ок.
+ */
 export function setupPostprocessing(renderer, scene, camera) {
-  const composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
+  let composer = null;
+  let bloomPass = null;
+  let healthy = true;
 
-  const bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(window.innerWidth, window.innerHeight),
-    0.85,   // сила свечения
-    0.5,    // радиус
-    0.85,   // порог
-  );
-  composer.addPass(bloomPass);
+  const api = {
+    mode: 'fallback',
+    composer: null,
+    bloomPass: null,
 
-  const chromaPass = new ShaderPass(ChromaticAberrationShader);
-  composer.addPass(chromaPass);
+    setSize(w, h) {
+      try {
+        if (composer) composer.setSize(w, h);
+      } catch (e) {
+        healthy = false;
+      }
+    },
 
-  return {
-    composer,
-    bloomPass,
-    setSize(w, h) { composer.setSize(w, h); },
-    render() { composer.render(); },
+    setBloomStrength(v) {
+      if (bloomPass) bloomPass.strength = v;
+    },
+    setBloomRadius(v) {
+      if (bloomPass) bloomPass.radius = v;
+    },
+    setBloomThreshold(v) {
+      if (bloomPass) bloomPass.threshold = v;
+    },
+
+    render() {
+      if (healthy && composer) {
+        try {
+          composer.render();
+          return;
+        } catch (err) {
+          // Мгновенный фолбэк на стандартный рендер — никогда не оставляем пустой экран
+          healthy = false;
+          console.warn('[DROOG.SIGNAL] composer failed, fallback to renderer.render:', err && err.message);
+          composer = null;
+          api.composer = null;
+          api.mode = 'fallback';
+        }
+      }
+      renderer.render(scene, camera);
+    },
   };
+
+  // Асинхронная загрузка addons из CDN (через importmap) + дымовой рендер в try/catch
+  (async () => {
+    try {
+      const [effectComposerMod, renderPassMod, bloomMod, shaderPassMod, outputMod] = await Promise.all([
+        import('three/addons/postprocessing/EffectComposer.js'),
+        import('three/addons/postprocessing/RenderPass.js'),
+        import('three/addons/postprocessing/UnrealBloomPass.js'),
+        import('three/addons/postprocessing/ShaderPass.js'),
+        import('three/addons/postprocessing/OutputPass.js'),
+      ]);
+
+      const EffectComposer = effectComposerMod.EffectComposer;
+      const RenderPass = renderPassMod.RenderPass;
+      const UnrealBloomPass = bloomMod.UnrealBloomPass;
+      const ShaderPass = shaderPassMod.ShaderPass;
+      const OutputPass = outputMod.OutputPass;
+
+      const c = new EffectComposer(renderer);
+      c.addPass(new RenderPass(scene, camera));
+
+      const bloom = new UnrealBloomPass(
+        new THREE.Vector2(window.innerWidth, window.innerHeight),
+        0.5, // сила свечения
+        0.42, // радиус
+        0.9, // порог
+      );
+      c.addPass(bloom);
+
+      const chroma = new ShaderPass(ChromaticAberrationShader);
+      chronaSafeAdd(c, chroma);
+
+      const output = new OutputPass();
+      c.addPass(output);
+
+      // Дымовой тест: если шейдеры/RT не скомпилировались — уходим в fallback
+      c.render();
+
+      composer = c;
+      bloomPass = bloom;
+      api.mode = 'composer';
+      api.composer = c;
+      api.bloomPass = bloom;
+    } catch (err) {
+      healthy = false;
+      composer = null;
+      bloomPass = null;
+      api.mode = 'fallback';
+      // Не считаем фатальным: стандартный рендер полностью рабочий
+      console.warn('[DROOG.SIGNAL] postprocessing disabled, using renderer.render:', err && err.message);
+    }
+  })();
+
+  return api;
+}
+
+function chronaSafeAdd(composer, pass) {
+  try {
+    composer.addPass(pass);
+  } catch (e) {
+    /* хроматическая аберрация необязательна */
+  }
 }
