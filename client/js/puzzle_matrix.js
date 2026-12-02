@@ -272,11 +272,17 @@ export class PuzzleMatrix {
 
   _blast() {
     this.items.forEach((it) => {
-      const dir = it.pos.clone();
-      if (dir.lengthSq() < 1e-4) dir.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5);
-      dir.normalize();
-      it.vel.copy(dir).multiplyScalar(4.5 + Math.random() * 6.5);
-      it.spin.multiplyScalar(3.2);
+      // Сферический случайный разлёт во все стороны (фикс: раньше осколки
+      // вылетали по одной линии, т.к. направление бралось из pos).
+      const u = Math.random() * 2 - 1;
+      const a = Math.random() * Math.PI * 2;
+      const s = Math.sqrt(Math.max(0, 1 - u * u));
+      it.vel.set(s * Math.cos(a), u, s * Math.sin(a)).multiplyScalar(5.0 + Math.random() * 8.0);
+      it.spin.set(
+        (Math.random() - 0.5) * 6,
+        (Math.random() - 0.5) * 6,
+        (Math.random() - 0.5) * 6,
+      );
     });
     this._spawnRipple(new THREE.Vector3(0, 0, 0), 0xff2ec4, 2.2);
   }
@@ -419,12 +425,27 @@ export class PuzzleMatrix {
         const bx = this._bhCursor.x - it.pos.x;
         const by = this._bhCursor.y - it.pos.y;
         const bz = this._bhCursor.z - it.pos.z;
-        const bd2 = bx * bx + by * by + bz * bz;
-        const bf = 1 / (1 + bd2 * 0.25);
-        const bk = this._bhPull * bf * Math.min(1, dt * 9);
-        it.pos.x += bx * bk * 6 - bz * bf * this._bhPull * Math.min(1, dt * 9) * 3;
-        it.pos.z += bz * bk * 6 + bx * bf * this._bhPull * Math.min(1, dt * 9) * 3;
-        it.pos.y += by * bk * 6;
+        const bd = Math.sqrt(bx * bx + by * by + bz * bz) || 1e-3;
+        const bf = 1 / (1 + bd * bd * 0.22);
+        const k = this._bhPull * bf * Math.min(1, dt * 9);
+        // притяжение к центру
+        it.pos.x += bx * k * 6;
+        it.pos.y += by * k * 6;
+        it.pos.z += bz * k * 6;
+        // тангенциальное закручивание (спираль в воронку)
+        it.pos.x += -bz * k * 4.5;
+        it.pos.z += bx * k * 4.5;
+        // не даём осколкам схлопнуться в одну точку: минимальный радиус
+        const dx = it.pos.x - this._bhCursor.x;
+        const dy = it.pos.y - this._bhCursor.y;
+        const dz = it.pos.z - this._bhCursor.z;
+        const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (d < 0.75 && d > 1e-4) {
+          const push = (0.75 - d) / d;
+          it.pos.x += dx * push;
+          it.pos.y += dy * push;
+          it.pos.z += dz * push;
+        }
       }
 
       // --- запись матриц ---
