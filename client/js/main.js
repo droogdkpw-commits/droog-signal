@@ -11,6 +11,8 @@ import { initScene } from './scene.js';
 import { UIController } from './ui_controller.js';
 import { SignalAudio } from './audio.js';
 import { initAnalytics } from './analytics.js';
+import { LightningField } from './lightning.js';
+import { SignalConsole } from './console.js';
 
 /* ---------- Фатальный оверлей (не чёрный экран) ---------- */
 function showFatal(err) {
@@ -39,6 +41,12 @@ try {
 /* ---------- АУДИО ---------- */
 const audio = new SignalAudio();
 
+/* ---------- МОЛНИИ (v3) ---------- */
+let lightning = null;
+if (scene) {
+  try { lightning = new LightningField(scene.scene); } catch (e) { console.warn('[DROOG.SIGNAL] lightning init failed:', e); }
+}
+
 /* ---------- UI ---------- */
 let ui = null;
 if (scene) {
@@ -46,13 +54,13 @@ if (scene) {
     scene,
     audio,
     onAssemble: () => { scene.puzzle.assemble(); audio.impulse(90, 0.25, 0.35); },
-    onImpulse: () => { scene.spawnShockwave(null); audio.impulse(140, 0.4, 0.6); },
-    onDisassemble: () => { scene.explodeAll(); audio.impulse(160, 0.5, 0.7); },
+    onImpulse: () => { scene.spawnShockwave(null); audio.impulse(140, 0.4, 0.6); lightningStorm(3); },
+    onDisassemble: () => { scene.explodeAll(); audio.impulse(160, 0.5, 0.7); lightningStorm(6); },
     onMode: (m) => { scene.setMode(m); },
-    onThemeChange: (name) => { audio.hyperspace(); scene.warpTransition(name); },
+    onThemeChange: (name) => { audio.hyperspace(); scene.warpTransition(name); lightningStorm(5, '#ffffff'); },
     onScanToggle: () => {
       const res = scene.toggleScan();
-      if (res && res.active) audio.impulse(340, 0.5, 0.28);
+      if (res && res.active) { audio.impulse(340, 0.5, 0.28); lightningStorm(2, res.color); }
       return res;
     },
     onLabelsToggle: (on) => { labelsOn = on; },
@@ -62,6 +70,136 @@ if (scene) {
 
 /* ---------- АНАЛИТИКА (на Pages молча отключена) ---------- */
 try { initAnalytics(); } catch (e) { /* noop */ }
+
+/* ---------- МОЛНИИ: утилиты (v3) ---------- */
+function randomSpherePoint(r) {
+  const u = Math.random() * 2 - 1;
+  const a = Math.random() * Math.PI * 2;
+  const s = Math.sqrt(Math.max(0, 1 - u * u));
+  return new THREE.Vector3(s * Math.cos(a) * r, u * r * 0.7, s * Math.sin(a) * r);
+}
+
+function lightningStorm(n, color) {
+  if (!lightning || !scene) return;
+  for (let i = 0; i < n; i++) {
+    lightning.strike(new THREE.Vector3(0, 0, 0), randomSpherePoint(1.5 + Math.random() * 2.1), color);
+  }
+}
+
+/* ---------- КОНСОЛЬ: обработчик команд (v3) ---------- */
+const HELP_TEXT =
+  'ДОСТУПНЫЕ КОМАНДЫ\n' +
+  '  assemble / a        — собрать пазл в щит\n' +
+  '  impulse / i         — ударная волна\n' +
+  '  disassemble / d     — радиальный взрыв (300 осколков)\n' +
+  '  solid|wire|xray|overdrive — режим рендера\n' +
+  '  theme <name>        — гиперпрыжок: cyberpunk | space | minimal\n' +
+  '  scan                — голографический скан\n' +
+  '  blackhole / bh      — чёрная дыра (1.4 c)\n' +
+  '  supernova / nova    — сверхновая\n' +
+  '  chaos               — ХАОС: всё сразу\n' +
+  '  fov <45-120>        — угол обзора\n' +
+  '  sudo make universe  — ???\n' +
+  '  ls · whoami · clear · exit';
+
+let consoleEl = null;
+if (scene) {
+  consoleEl = new SignalConsole({ onCommand: handleCommand });
+}
+
+function handleCommand(raw) {
+  const lower = (raw || '').trim().toLowerCase();
+  if (!lower) return '';
+  const parts = lower.split(/\s+/);
+  const cmd = parts[0];
+  const arg = parts[1];
+
+  switch (cmd) {
+    case 'help': case '?': case 'h': case 'команды':
+      return HELP_TEXT;
+    case 'a': case 'assemble': case 'собрать':
+      scene.puzzle.assemble(); audio.impulse(90, 0.25, 0.35);
+      return 'Пазл стянут в монолитный щит.';
+    case 'i': case 'impulse': case 'импульс':
+      scene.spawnShockwave(null); audio.impulse(140, 0.4, 0.6); lightningStorm(3);
+      return 'Ударная волна выпущена.';
+    case 'd': case 'disassemble': case 'разобрать':
+      scene.explodeAll(); audio.impulse(160, 0.5, 0.7); lightningStorm(6);
+      return 'Радиальный взрыв: 300 осколков разлетелись.';
+    case 'solid': case 'wire': case 'xray': case 'overdrive':
+      scene.setMode(cmd);
+      return 'Режим рендера: ' + cmd.toUpperCase();
+    case 'theme': case 'тема':
+      if (arg && ['cyberpunk', 'space', 'minimal'].includes(arg)) {
+        audio.hyperspace(); scene.warpTransition(arg); lightningStorm(5, '#ffffff');
+        return 'Гиперпрыжок в тему: ' + arg.toUpperCase();
+      }
+      return 'Использование: theme [cyberpunk | space | minimal]';
+    case 'scan': case 'скан': {
+      const r = scene.toggleScan();
+      return r.active ? ('Скан включён · ' + r.color) : 'Скан выключен.';
+    }
+    case 'bh': case 'blackhole': case 'дыра':
+      scene.setBlackHole(new THREE.Vector3(0, 0, 0));
+      audio.startBlackHoleHum();
+      setTimeout(() => {
+        scene.releaseBlackHole();
+        audio.stopBlackHoleHum();
+        audio.impulse(160, 0.5, 0.7);
+        lightningStorm(8, '#ffb300');
+      }, 1400);
+      return 'Сингулярность создана на 1.4 c.';
+    case 'nova': case 'supernova': case 'сверхновая':
+      scene.supernova(); scene.spawnShockwave(null);
+      audio.impulse(220, 0.6, 0.8); lightningStorm(8, '#ffffff');
+      return 'Сверхновая.';
+    case 'chaos': case 'khaos': case 'хаос': case 'апокалипсис':
+      scene.explodeAll(); scene.spawnShockwave(null); scene.supernova();
+      audio.impulse(220, 0.6, 0.9); lightningStorm(10, '#ff2ec4');
+      if (Math.random() < 0.6) { audio.hyperspace(); scene.warpTransition('space'); }
+      return 'ХАОС. Всё ломается.';
+    case 'fov': {
+      const v = parseFloat(arg);
+      if (isNaN(v) || v < 45 || v > 120) return 'Использование: fov [45-120]';
+      scene.setFov(v);
+      return 'FOV = ' + v + '°.';
+    }
+    case 'time': case 'время': {
+      const v = parseFloat(arg);
+      if (isNaN(v) || v < 0.05 || v > 1.5) return 'Использование: time [0.05-1.5]';
+      if (ui) { ui.baseTimeScale = v; }
+      return 'Скорость времени = ' + v + 'x.';
+    }
+    case 'sudo':
+      if (lower.startsWith('sudo make universe')) {
+        scene.supernova(); scene.explodeAll(); scene.spawnShockwave(null);
+        audio.hyperspace(); scene.warpTransition('cyberpunk');
+        audio.impulse(240, 0.7, 1.0); lightningStorm(14, '#00ff9d');
+        return 'Вселенная пересобрана. Добро пожаловать в DROOG.';
+      }
+      if (lower.startsWith('sudo rm -rf reality')) {
+        scene.setBlackHole(new THREE.Vector3(0, 0, 0));
+        audio.startBlackHoleHum();
+        setTimeout(() => { scene.releaseBlackHole(); audio.stopBlackHoleHum(); lightningStorm(10, '#ff5f7a'); }, 1800);
+        return 'Реальность удалена. (восстановление через 1.8 c)';
+      }
+      return 'sudo: неизвестная директива. Попробуйте "sudo make universe".';
+    case 'ls':
+      return 'droog-signal/  droog-cyberui/  droog-architect/  shadowlead/  demo-sites-2026/';
+    case 'whoami':
+      return 'root · DROOG.DIGITAL · v3.0';
+    case 'about':
+      return 'DROOG.SIGNAL — интерактивная 3D-вселенная на Three.js + GLSL.';
+    case 'clear': case 'cls':
+      if (consoleEl) consoleEl.out.innerHTML = '';
+      return '';
+    case 'exit': case 'quit': case 'выход':
+      if (consoleEl) consoleEl.close();
+      return 'Соединение закрыто.';
+    default:
+      return 'Неизвестная команда: "' + cmd + '". Введите help.';
+  }
+}
 
 /* ---------- BULLET TIME через GSAP ---------- */
 const timeState = { v: 1 };
@@ -118,6 +256,7 @@ if (scene) {
     scene.releaseBlackHole();
     audio.stopBlackHoleHum();
     audio.impulse(160, 0.5, 0.7); // сверхновая
+    lightningStorm(8, '#ffb300');
     ui && ui.setBlackHole(false);
   };
   window.addEventListener('pointerdown', onDown);
@@ -287,6 +426,7 @@ function loop(now) {
   if (scene && ui) {
     scene.state.audioBass = audio.getBass();
     scene.update(dt, ui.pointer, elapsed, ts);
+    if (lightning) lightning.update(dt);
     scene.render();
     updatePlaques();
   }
@@ -330,6 +470,9 @@ function loop(now) {
     };
     markReady();
     if (ui) ui.setParticles(scene.puzzle.items.length);
+    // Интро-шторм молний: первый «вау»-момент (v3)
+    setTimeout(() => lightningStorm(5, '#00e5ff'), 500);
+    setTimeout(() => lightningStorm(4, '#ffb300'), 1150);
   }
 
   requestAnimationFrame(loop);
