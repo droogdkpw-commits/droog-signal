@@ -27,6 +27,7 @@ export class UIController {
       onScanToggle: opts.onScanToggle,
       onLabelsToggle: opts.onLabelsToggle,
       onFov: opts.onFov,
+      onQuality: opts.onQuality,
     };
 
     this.pointer = { x: 0, y: 0, clientX: window.innerWidth / 2, clientY: window.innerHeight / 2 };
@@ -43,6 +44,7 @@ export class UIController {
     this._bindHud();
     this._bindModes();
     this._bindThemes();
+    this._bindQuality();
     this._bindAudio();
     this._bindTimeSlider();
     this._restoreTheme();
@@ -142,6 +144,16 @@ export class UIController {
   _bindThemes() {
     document.querySelectorAll('.theme-btn').forEach((btn) => {
       btn.addEventListener('click', () => this.setTheme(btn.dataset.theme, true));
+    });
+  }
+
+  /* ---------- качество графики ---------- */
+  _bindQuality() {
+    document.querySelectorAll('[data-quality]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-quality]').forEach((x) => x.classList.toggle('is-active', x === btn));
+        this.cb.onQuality?.(btn.dataset.quality);
+      });
     });
   }
 
