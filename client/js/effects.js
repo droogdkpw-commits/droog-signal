@@ -15,7 +15,7 @@ import {
   ScanWaveMaterial,
 } from './shader_engine.js';
 
-const VORTEX_COUNT = 2500;
+const VORTEX_COUNT = 5200;
 
 export class VortexField {
   constructor(scene) {
@@ -88,15 +88,35 @@ export class BlackHole {
     this.group.name = 'blackhole';
     scene.add(this.group);
 
+    // Горизонт событий — крупная чёрная сфера
     this.core = new THREE.Mesh(
-      new THREE.SphereGeometry(0.22, 32, 16),
+      new THREE.SphereGeometry(0.55, 64, 48),
       new THREE.MeshBasicMaterial({ color: 0x000000 }),
     );
 
-    this.diskMat = new BlackHoleDiskMaterial();
-    this.disk = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.82, 80, 1), this.diskMat);
+    // Фотонное кольцо — яркий ободок вокруг горизонта
+    this.photonRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.62, 0.055, 24, 160),
+      new THREE.MeshBasicMaterial({
+        color: 0xffd9a0, transparent: true, opacity: 0.95,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      }),
+    );
 
-    this.group.add(this.core, this.disk);
+    // Аккреционный диск — большой и горячий
+    this.diskMat = new BlackHoleDiskMaterial();
+    this.disk = new THREE.Mesh(new THREE.RingGeometry(0.72, 2.15, 128, 1), this.diskMat);
+
+    // Внешнее гравитационное свечение (линза)
+    this.halo = new THREE.Mesh(
+      new THREE.SphereGeometry(1.5, 48, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0x7744cc, transparent: true, opacity: 0.35,
+        blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.BackSide,
+      }),
+    );
+
+    this.group.add(this.core, this.photonRing, this.disk, this.halo);
     this.group.visible = false;
 
     this.active = false;
@@ -121,10 +141,12 @@ export class BlackHole {
     if (!this.active) return;
     this.pull += (targetPull - this.pull) * Math.min(1, dt * 7);
     this.diskMat.update(t);
-    // Аккреционный диск всегда смотрит на камеру и вращается
+    // Аккреционный диск и фотонное кольцо биллбордятся к камере
     this.disk.quaternion.copy(camera.quaternion);
-    this.disk.rotation.z += dt * 2.6;
-    const s = 1.0 + this.pull * 0.65 + Math.sin(t * 4.2) * 0.05;
+    this.disk.rotation.z += dt * 2.2;
+    this.photonRing.quaternion.copy(camera.quaternion);
+    this.halo.quaternion.copy(camera.quaternion);
+    const s = 1.15 + this.pull * 1.0 + Math.sin(t * 4.2) * 0.06;
     this.group.scale.setScalar(s);
   }
 }
