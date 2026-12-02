@@ -67,7 +67,7 @@ export function initScene() {
     alpha: false,
     powerPreference: 'high-performance',
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(Math.max(window.devicePixelRatio || 1, 2), 3));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.setClearColor(0x03040c, 1);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -515,6 +515,17 @@ export function initScene() {
       camera.fov = f;
       state.baseFov = f;
       camera.updateProjectionMatrix();
+    },
+
+    /* --- КАЧЕСТВО РЕНДЕРА (ГРАФИКА) --- */
+    setQuality(q) {
+      state.quality = q;
+      const dpr = window.devicePixelRatio || 1;
+      const target = q === 'ultra' ? Math.min(3, Math.max(dpr, 2.5))
+        : q === 'high' ? Math.min(2, Math.max(dpr, 1.5))
+        : dpr;
+      renderer.setPixelRatio(target);
+      this.resize(window.innerWidth, window.innerHeight);
     },
 
     /* --- сверхновая: вспышка + блум + тряска --- */
