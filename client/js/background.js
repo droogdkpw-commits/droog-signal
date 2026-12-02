@@ -16,9 +16,9 @@ import {
   makeGlyphAtlas,
 } from './shader_engine.js';
 
-const MATRIX_COUNT = 1800;
-const THREAD_COUNT = 320;
-const DUST_COUNT = 3200;
+const MATRIX_COUNT = 3200;
+const THREAD_COUNT = 560;
+const DUST_COUNT = 6500;
 
 /* Радиальный glow-спрайт для туманностей */
 function makeGlowTexture() {
