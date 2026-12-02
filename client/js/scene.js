@@ -51,7 +51,7 @@ const RING_DEFS = [
   { r: 2.72, tube: 0.030, color: 0x7b5cff, tilt: [0.55, 2.05, 0.85], spin: -0.22, axis: 'x', dir: [-0.6, 1.0, 0.2] },
 ];
 
-const DRONE_COUNT = 44;
+const DRONE_COUNT = 20;
 
 /* ---------- Цикл цветов голографического сканера ---------- */
 const SCAN_COLORS = ['#ff7b00', '#00ff88', '#d900ff', '#00e5ff', '#ff0044', '#ffd000'];
@@ -102,6 +102,8 @@ export function initScene() {
 
   /* ---------- СВЕТ ---------- */
   scene.add(new THREE.AmbientLight(0x223047, 0.85));
+  const hemi = new THREE.HemisphereLight(0x2a3f6a, 0x05060f, 0.9);
+  scene.add(hemi);
   const keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
   keyLight.position.set(6, 8, 5);
   scene.add(keyLight);
@@ -122,7 +124,7 @@ export function initScene() {
   scene.add(artifact);
 
   const plasmaMat = new PlasmaMaterial();
-  const coreGeo = new THREE.IcosahedronGeometry(1.18, 5);
+  const coreGeo = new THREE.IcosahedronGeometry(1.18, 6);
   const core = new THREE.Mesh(coreGeo, plasmaMat);
   artifact.add(core);
 
@@ -133,6 +135,14 @@ export function initScene() {
   });
   const innerGlow = new THREE.Mesh(new THREE.SphereGeometry(0.52, 24, 16), innerGlowMat);
   artifact.add(innerGlow);
+
+  // Внешняя атмосфера ядра: френелевый ободок (глубина и свечение)
+  const atmoMat = new THREE.MeshBasicMaterial({
+    color: 0x39ff88, transparent: true, opacity: 0.16,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.BackSide,
+  });
+  const atmosphere = new THREE.Mesh(new THREE.SphereGeometry(1.45, 48, 32), atmoMat);
+  artifact.add(atmosphere);
   const coreLight = new THREE.PointLight(0x39ff88, 14, 40, 2);
   artifact.add(coreLight);
 
@@ -145,22 +155,6 @@ export function initScene() {
   coreWire.scale.setScalar(1.03);
   coreWire.visible = false;
   artifact.add(coreWire);
-
-  // Защитные лепестки, раскрывающиеся при наведении / exploded view
-  const petalGroup = new THREE.Group();
-  artifact.add(petalGroup);
-  const petalMat = new THREE.MeshPhysicalMaterial({
-    color: 0x00e5ff, metalness: 0.95, roughness: 0.24, clearcoat: 0.85,
-    emissive: 0x00e5ff, emissiveIntensity: 0.6, side: THREE.DoubleSide,
-  });
-  const petals = [];
-  for (let i = 0; i < 9; i++) {
-    const a = (i / 9) * Math.PI * 2;
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.02, 0.07), petalMat);
-    mesh.rotation.order = 'YXZ';
-    petalGroup.add(mesh);
-    petals.push({ mesh, a });
-  }
 
   /* ---------- 5 ГИРОСКОПИЧЕСКИХ КОЛЕЦ ---------- */
   const ringGroup = new THREE.Group();
@@ -185,7 +179,7 @@ export function initScene() {
     });
     ringMats.push(mat);
 
-    const torus = new THREE.Mesh(new THREE.TorusGeometry(d.r, d.tube, 18, 200), mat);
+    const torus = new THREE.Mesh(new THREE.TorusGeometry(d.r, d.tube, 32, 256), mat);
     group.add(torus);
 
     // Заклёпки
@@ -429,8 +423,7 @@ export function initScene() {
       coreLight.color.set(t.accent);
       arcMat.uniforms.uColor.value.set(t.accent3);
       wireMat.color.set(t.accent3);
-      petalMat.color.set(t.accent3);
-      petalMat.emissive.set(t.accent3);
+      atmoMat.color.set(t.accent);
       ringMats.forEach((m, i) => {
         const cols = [t.accent, t.accent3, t.accent2, t.gold, '#7b5cff'];
         m.color.set(cols[i % cols.length]);
@@ -459,8 +452,6 @@ export function initScene() {
       innerGlow.material.opacity = xray ? 0.10 : 0.22;
       coreLight.visible = !wire;
       state.modeFactor = wire ? 0.18 : (xray ? 0.5 : 1.0);
-      petalMat.transparent = xray;
-      petalMat.opacity = xray ? 0.45 : 1;
 
       ringMats.forEach((m) => {
         m.wireframe = wire;
@@ -723,16 +714,10 @@ export function initScene() {
       plasmaMat.setHover(state.hover);
       core.scale.setScalar((1.0 + ex * 0.15 + state.ringBoost * 0.14 + Math.sin(t * 2.2) * 0.025) * (1 + state.hover * 0.06));
       innerGlow.scale.setScalar(0.42 + Math.sin(t * 3.1) * 0.1 + bass * 0.25);
+      atmosphere.scale.setScalar(1.0 + Math.sin(t * 1.7) * 0.04 + bass * 0.12 + ex * 0.1);
+      atmoMat.opacity = 0.14 + state.hover * 0.08 + bass * 0.06;
       coreLight.intensity = 14 + Math.sin(t * 3.0) * 5 + bass * 26;
       coreWire.scale.setScalar(1.03 + ex * 0.2);
-
-      // Защитные лепестки: раскрываются при наведении и в exploded view
-      const petalOpen = state.hover * 0.9 + ex * 0.7;
-      petals.forEach((p) => {
-        const rr = 1.22 + petalOpen * 0.72;
-        p.mesh.position.set(Math.cos(p.a) * rr, Math.sin(p.a * 2.0) * 0.16, Math.sin(p.a) * rr);
-        p.mesh.rotation.set(-petalOpen * 1.0, Math.PI / 2 - p.a, p.a * 0.35);
-      });
 
       // Реакция артефакта на курсор (пружинное демпфирование)
       artifact.rotation.y += (pointer.x * 0.75 - artifact.rotation.y) * (1 - Math.exp(-dt * 3.4));
@@ -878,7 +863,6 @@ export function initScene() {
         coreLight.color.copy(tmpColor);
         tmpColor.set(th.accent3).lerp(sc, scAmt);
         wireMat.color.copy(tmpColor);
-        petalMat.emissive.copy(tmpColor);
         tmpColor.set('#ffffff').lerp(sc, scAmt * 0.8);
         innerGlowMat.color.copy(tmpColor);
         tmpColor.set(th.accent).lerp(sc, scAmt * 0.6);
