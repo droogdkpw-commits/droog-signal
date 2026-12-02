@@ -20,9 +20,9 @@ import {
   makeCrystalGeometry,
 } from './shader_engine.js';
 
-const FALL_TOP = 9.0;
-const FALL_BOTTOM = -7.0;
-const FALL_AREA = 22.0;
+const FALL_TOP = 3.6;
+const FALL_BOTTOM = -3.6;
+const FALL_AREA = 8.0;
 const MANDALA_COUNT = 50;
 const RIPPLE_POOL = 24;
 
@@ -111,8 +111,8 @@ export class PuzzleMatrix {
           outline: outlineMesh,
           pos: new THREE.Vector3(
             (Math.random() - 0.5) * FALL_AREA,
-            FALL_TOP + Math.random() * 16,
-            (Math.random() - 0.5) * 10 - 2.5,
+            FALL_BOTTOM + Math.random() * (FALL_TOP - FALL_BOTTOM),
+            (Math.random() - 0.5) * 8 - 1,
           ),
           vel: new THREE.Vector3(
             (Math.random() - 0.5) * 0.3,
@@ -408,9 +408,9 @@ export class PuzzleMatrix {
         it.rot.z += dt * it.spin.z * spinK;
         // зацикливание сверху
         if (it.pos.y < FALL_BOTTOM) {
-          it.pos.y = FALL_TOP + Math.random() * 10;
+          it.pos.y = FALL_TOP + Math.random() * 1.0;
           it.pos.x = (Math.random() - 0.5) * FALL_AREA;
-          it.pos.z = (Math.random() - 0.5) * 12 - 2;
+          it.pos.z = (Math.random() - 0.5) * 8 - 1;
         }
       }
 
