@@ -660,14 +660,20 @@ const DISK_FRAG = /* glsl */ `
     vec2 p = vUv - 0.5;
     float r = length(p) * 2.0;
     float ang = atan(p.y, p.x);
-    float band = sin(ang * 6.0 - uTime * 5.0 + r * 9.0);
-    float hot = pow(smoothstep(0.45, 1.0, band * 0.5 + 0.5), 2.0);
-    float rim = 1.0 - smoothstep(0.0, 0.28, r);
+
+    float swirl = sin(ang * 5.0 - uTime * 4.0 + r * 14.0);
+    float band = sin(ang * 12.0 - uTime * 7.0 + r * 20.0);
+    float doppler = 0.6 + 0.4 * cos(ang - uTime * 1.5);
+    float photon = 1.0 - smoothstep(0.10, 0.34, r);
+    float temp = 1.0 - smoothstep(0.0, 0.8, r);
+
     vec3 col = mix(uColorA, uColorB, r);
-    col += vec3(1.0, 0.85, 0.55) * hot * 1.4;
-    col += vec3(1.0) * rim * 0.7;
-    float a = smoothstep(0.0, 0.12, r) * (1.0 - smoothstep(0.88, 1.0, r));
-    gl_FragColor = vec4(col, a * 0.9);
+    col += vec3(1.0, 0.8, 0.4) * pow(smoothstep(0.4, 1.0, swirl * 0.5 + 0.5), 2.0) * temp * 1.6 * doppler;
+    col += vec3(1.0, 0.95, 0.75) * photon * 1.8;
+    col += vec3(1.0, 0.6, 0.3) * band * 0.25;
+
+    float a = smoothstep(0.0, 0.06, r) * (1.0 - smoothstep(0.86, 1.0, r));
+    gl_FragColor = vec4(col, a * 0.95);
   }
 `;
 
