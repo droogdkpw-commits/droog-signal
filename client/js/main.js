@@ -64,6 +64,7 @@ if (scene) {
     },
     onLabelsToggle: () => {},
     onFov: (v) => { scene.setFov(v); },
+    onQuality: (q) => { scene.setQuality(q); },
   });
 }
 
